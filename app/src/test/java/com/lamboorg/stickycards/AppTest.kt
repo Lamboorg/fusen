@@ -224,6 +224,111 @@ class UiSmokeTest {
     }
 }
 
+/** Typing into 翻訳 after visiting other screens (finds which screen breaks text input, if any). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class TextInputTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<MainActivity>()
+
+    private fun idle() {
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun nodes(text: String, substring: Boolean = false): SemanticsNodeInteractionCollection =
+        rule.onAllNodesWithText(text, substring = substring)
+
+    private fun waitFor(text: String, substring: Boolean = false, timeout: Long = 60_000) {
+        val end = System.currentTimeMillis() + timeout
+        while (nodes(text, substring).fetchSemanticsNodes().isEmpty()) {
+            idle()
+            rule.mainClock.advanceTimeBy(50)
+            Thread.sleep(20)
+            if (System.currentTimeMillis() > end) {
+                val shown = rule.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().flatMap { root ->
+                    fun walk(n: androidx.compose.ui.semantics.SemanticsNode): List<String> =
+                        (if (n.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Text)) n.config[androidx.compose.ui.semantics.SemanticsProperties.Text].map { t -> t.text } else emptyList()) +
+                            n.children.flatMap { walk(it) }
+                    walk(root)
+                }
+                throw AssertionError("timed out waiting for \"$text\"; on screen: ${shown.take(80)}")
+            }
+        }
+    }
+
+    private fun tap(text: String, last: Boolean = false) {
+        waitFor(text)
+        val node = if (last) nodes(text).onLast() else nodes(text).onFirst()
+        try {
+            node.performScrollTo()
+        } catch (e: Throwable) {
+            // not inside a scrolling container
+        }
+        node.performClick()
+        idle()
+    }
+
+    private fun back() {
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        idle()
+    }
+
+    private fun typeInTranslate() {
+        tap("翻訳")
+        waitFor("貼り付け")
+        rule.onNode(hasSetTextAction()).performTextInput("昨日、本を読んでいました")
+        idle()
+        rule.onNode(hasSetTextAction()).assertTextContains("読んでいました")
+    }
+
+    private fun openKakuho() {
+        tap("辞書", last = true)
+        rule.onNode(hasSetTextAction()).performTextInput("kakuho")
+        waitFor("確保")
+        tap("確保")
+        waitFor("例文")
+    }
+
+    @Test
+    fun a_straightAway() {
+        waitFor("開始", timeout = 120_000)
+        tap("辞書", last = true)
+        typeInTranslate()
+    }
+
+    @Test
+    fun b_afterWordDetail() {
+        waitFor("開始", timeout = 120_000)
+        openKakuho()
+        back()
+        typeInTranslate()
+    }
+
+    @Test
+    fun c_afterSentence() {
+        waitFor("開始", timeout = 120_000)
+        openKakuho()
+        rule.onAllNodesWithTag("example").onFirst().performScrollTo().performClick()
+        idle()
+        waitFor("含まれる言葉")
+        back()
+        back()
+        typeInTranslate()
+    }
+
+    @Test
+    fun d_afterSavePage() {
+        waitFor("開始", timeout = 120_000)
+        openKakuho()
+        tap("保存")
+        waitFor("どのデックに保存する？")
+        tap("Saved")
+        waitFor("例文")
+        back()
+        typeInTranslate()
+    }
+}
+
 /** Downloads the published N5 voice pack like the app does and checks every N5 sticky finds its clip. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
