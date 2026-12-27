@@ -1,0 +1,106 @@
+{
+ "version": 1798370614,
+ "voice": "VOICEVOX:九州そら",
+ "packs": [
+  {
+   "id": "n5",
+   "name": "JLPT Vocab N5",
+   "file": "n5.zip",
+   "bytes": 2469988,
+   "files": 954,
+   "words": 717
+  },
+  {
+   "id": "n4",
+   "name": "JLPT Vocab N4",
+   "file": "n4.zip",
+   "bytes": 2518096,
+   "files": 907,
+   "words": 663
+  },
+  {
+   "id": "n3",
+   "name": "JLPT Vocab N3",
+   "file": "n3.zip",
+   "bytes": 8110633,
+   "files": 2975,
+   "words": 2139
+  },
+  {
+   "id": "n2",
+   "name": "JLPT Vocab N2",
+   "file": "n2.zip",
+   "bytes": 6816675,
+   "files": 2247,
+   "words": 1809
+  },
+  {
+   "id": "n1",
+   "name": "JLPT Vocab N1",
+   "file": "n1.zip",
+   "bytes": 10358132,
+   "files": 3392,
+   "words": 2699
+  },
+  {
+   "id": "kanji",
+   "name": "漢字の読み",
+   "file": "kanji.zip",
+   "bytes": 28136361,
+   "files": 2383,
+   "words": 2383
+  },
+  {
+   "id": "extra",
+   "name": "その他の言葉（辞書）",
+   "file": "extra.zip",
+   "bytes": 35167554,
+   "files": 10869,
+   "words": 8972
+  },
+  {
+   "id": "common1",
+   "name": "よく使う言葉（辞書） 1/2",
+   "file": "common1.zip",
+   "bytes": 97285025,
+   "files": 26012,
+   "words": 26012
+  },
+  {
+   "id": "common2",
+   "name": "よく使う言葉（辞書） 2/2",
+   "file": "common2.zip",
+   "bytes": 13027380,
+   "files": 3475,
+   "words": 3475
+  },
+  {
+   "id": "s1",
+   "name": "例文の音声 1/3",
+   "file": "s1.zip",
+   "bytes": 95529598,
+   "files": 10405,
+   "words": 10405
+  },
+  {
+   "id": "s2",
+   "name": "例文の音声 2/3",
+   "file": "s2.zip",
+   "bytes": 95486188,
+   "files": 9983,
+   "words": 9983
+  },
+  {
+   "id": "s3",
+   "name": "例文の音声 3/3",
+   "file": "s3.zip",
+   "bytes": 57436980,
+   "files": 5107,
+   "words": 5107
+  }
+ ],
+ "sentences": {
+  "version": "S3",
+  "count": 25495
+ }
+}
