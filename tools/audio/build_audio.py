@@ -460,18 +460,35 @@ def main():
     index = [row for row in index if row[4] not in failed and os.path.exists(os.path.join(outdir, row[4] + '.ogg'))]
     names = dict(packs + [('kanji', '漢字の読み'), ('extra', 'その他の言葉（辞書）'), ('common', 'よく使う言葉（辞書）')])
     manifest = {'version': int(time.time()), 'voice': f'VOICEVOX:{voice_name}' if voice_name else None, 'packs': []}
+    # GitHub refuses files over 100 MB: a bigger pack is split into <id>1, <id>2, ... (the index follows)
+    limit = 90 * 1024 * 1024
     for pid in [p for p, _ in packs] + ['kanji', 'extra', 'common']:
         fids = sorted({row[4] for row in index if row[3] == pid})
         if not fids:
             continue
-        zpath = os.path.join(a.out, f'{pid}.zip')
-        with zipfile.ZipFile(zpath, 'w', zipfile.ZIP_STORED) as z:
-            for fid in fids:
-                z.write(os.path.join(outdir, fid + '.ogg'), fid + '.ogg')
-        words = {(r[0], r[1]) for r in index if r[3] == pid}
-        manifest['packs'].append({'id': pid, 'name': names[pid], 'file': f'{pid}.zip', 'bytes': os.path.getsize(zpath),
-                                  'files': len(fids), 'words': len(words)})
-        print(f'pack {pid}: {len(fids)} files, {os.path.getsize(zpath) / 1e6:.1f} MB', flush=True)
+        groups = [[]]
+        size = 0
+        for fid in fids:
+            n = os.path.getsize(os.path.join(outdir, fid + '.ogg'))
+            if groups[-1] and size + n > limit:
+                groups.append([])
+                size = 0
+            groups[-1].append(fid)
+            size += n
+        if len(groups) > 1:
+            sub = {fid: f'{pid}{k}' for k, g in enumerate(groups, 1) for fid in g}
+            index = [(r[0], r[1], r[2], sub[r[4]], r[4]) if r[3] == pid else r for r in index]
+        for k, g in enumerate(groups, 1):
+            sid = pid if len(groups) == 1 else f'{pid}{k}'
+            name = names[pid] if len(groups) == 1 else f'{names[pid]} {k}/{len(groups)}'
+            zpath = os.path.join(a.out, f'{sid}.zip')
+            with zipfile.ZipFile(zpath, 'w', zipfile.ZIP_STORED) as z:
+                for fid in g:
+                    z.write(os.path.join(outdir, fid + '.ogg'), fid + '.ogg')
+            words = {(r[0], r[1]) for r in index if r[3] == sid}
+            manifest['packs'].append({'id': sid, 'name': name, 'file': f'{sid}.zip', 'bytes': os.path.getsize(zpath),
+                                      'files': len(g), 'words': len(words)})
+            print(f'pack {sid}: {len(g)} files, {os.path.getsize(zpath) / 1e6:.1f} MB', flush=True)
     with open(os.path.join(a.out, 'index.tsv'), 'w', encoding='utf-8') as f:
         for row in index:
             f.write('\t'.join(row) + '\n')
