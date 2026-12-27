@@ -72,8 +72,9 @@ jobs:
       - name: ffmpeg + readers (UniDic, Sudachi)
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
-          pip install -q fugashi unidic sudachipy sudachidict_full
-          python -m unidic download
+          pip install -q fugashi unidic-lite sudachipy sudachidict_full
+          # full UniDic when its download server answers, else unidic-lite (Sudachi is the second opinion either way)
+          pip install -q unidic && for i in 1 2 3; do python -m unidic download && break; sleep 20; done || true
       - name: Published clips (to reuse)
         run: git clone -q --depth 1 -b audio "https://github.com/${GITHUB_REPOSITORY}.git" /tmp/prev || mkdir -p /tmp/prev
       - name: Render sentences, shard ${{ matrix.shard }}

@@ -55,9 +55,14 @@ def tagger():
         from fugashi import Tagger
         try:
             import unidic
+            if not os.path.exists(os.path.join(unidic.DICDIR, 'sys.dic')):
+                raise RuntimeError('full UniDic not downloaded')
             _tagger = Tagger('-d "' + unidic.DICDIR + '"')
-        except Exception:
-            _tagger = Tagger()
+            print('reader: UniDic (full)', flush=True)
+        except Exception as e:
+            import unidic_lite
+            _tagger = Tagger('-d "' + unidic_lite.DICDIR + '"')
+            print('reader: unidic-lite', e, flush=True)
     return _tagger
 
 
