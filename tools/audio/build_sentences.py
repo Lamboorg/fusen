@@ -28,6 +28,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -52,6 +53,8 @@ def sid(ja):
 
 _tagger = None
 _sudachi = None
+# MeCab and Sudachi tokenizers can't be used from two threads at once
+_reader_lock = threading.Lock()
 
 
 def tagger():
@@ -99,12 +102,12 @@ def feat(w, name):
 def unidic(text):
     """[(surface, kana, pron)] from UniDic, or None when it can't read some word."""
     out = []
-    for w in tagger()(text):
-        surf = w.surface
+    with _reader_lock:
+        words = [(w.surface, feat(w, 'kana'), feat(w, 'pron')) for w in tagger()(text)]
+    for surf, kana, pr in words:
         if not JP.search(surf):
             out.append((surf, '', ''))   # punctuation
             continue
-        kana, pr = feat(w, 'kana'), feat(w, 'pron')
         if not kana or not pr:
             if KANJI.search(surf):
                 return None
@@ -122,14 +125,14 @@ def sudachi_reading(text):
     if t is None:
         return None
     out = []
-    for m in t.tokenize(text):
-        surf = m.surface()
+    with _reader_lock:
+        morphs = [(m.surface(), m.reading_form(), m.part_of_speech()[0]) for m in t.tokenize(text)]
+    for surf, r, pos in morphs:
         if not JP.search(surf):
             continue
-        r = m.reading_form()
         if not r or (KANJI.search(surf) and not JP.search(r)):
             return None
-        if m.part_of_speech()[0] == '助詞' and surf in PARTICLE_SOUND:
+        if pos == '助詞' and surf in PARTICLE_SOUND:
             r = PARTICLE_SOUND[surf]
         out.append(r)
     return spron(''.join(out))
