@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Audio for the example sentences (Tanaka corpus) in the app's dictionary, made with VOICEVOX.
 
-Readings are checked by three independent analysers: VOICEVOX's own (OpenJTalk, the kana of its /audio_query),
-UniDic (MeCab via fugashi) and Sudachi. A clip is kept as VOICEVOX reads it when it agrees with UniDic or Sudachi.
-When VOICEVOX disagrees with both and those two agree, the kanji words are spelled out in kana as they read them
-and it's synthesised again (and checked again). When nobody agrees, the sentence gets no clip, so the app never
-plays a reading that might be wrong. Sentences with numbers or Latin letters are left to VOICEVOX.
+Readings are checked. VOICEVOX's reading (OpenJTalk, the kana of its /audio_query) is kept when it agrees with
+UniDic (MeCab via fugashi) or Sudachi. When it agrees with neither, the Tanaka corpus' own word index decides
+(tanaka_index.tsv.gz: the words of each sentence with their readings, checked by hand; readings that aren't given
+come from JMdict): VOICEVOX is kept if every word's reading is in what it says; otherwise, if UniDic's reading fits
+the index, the kanji words are spelled out in kana as UniDic reads them, synthesised again and checked again.
+Anything else gets no clip, so the app never plays a reading that might be wrong. Sentences with numbers or Latin
+letters are left to VOICEVOX.
 
 The app finds a clip by its id, sha1(SENTENCE_VERSION + TAB + sentence)[:14] (data/Voice.kt sentenceId()), at
 s/<first 2 chars of id>/<id>.ogg on the audio branch (fetched one at a time when tapped), and in the s1, s2, ...
@@ -32,7 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_audio import Voicevox, hira, kata, pron, transcode  # noqa: E402
 
-SENTENCE_VERSION = 'S1'
+SENTENCE_VERSION = 'S2'
 PART_BYTES = 90 * 1024 * 1024   # GitHub serves files up to 100 MB
 
 JP = re.compile(r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff々〆ヶ]')
@@ -136,7 +138,85 @@ def variants(toks):
     return [k, h]
 
 
+BTOK = re.compile(r'^(?P<head>[^()\[\]{}~]+)(?:\((?P<read>[^)]+)\))?(?:\[\d+\])?(?:\{(?P<surf>[^}]+)\})?~?$')
+
+
+def load_index():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tanaka_index.tsv.gz')
+    out = {}
+    with gzip.open(path, 'rt', encoding='utf-8') as f:
+        for line in f:
+            ja, _, b = line.rstrip('\n').partition('\t')
+            out[ja] = b
+    return out
+
+
+class Index:
+    """Expected word readings of a sentence, from the Tanaka index (B line) and JMdict."""
+
+    def __init__(self, dbpath):
+        self.lines = load_index()
+        self.db = sqlite3.connect(dbpath, check_same_thread=False)
+        self.cache = {}
+
+    def jmdict(self, head):
+        if head not in self.cache:
+            kana = []
+            for (k,) in self.db.execute('select e.kana from form f join entry e on e.id = f.id where f.text = ?', (head,)):
+                kana += [x for x in k.split('|') if x and x not in kana]
+            self.cache[head] = kana
+        return self.cache[head]
+
+    def expected(self, ja):
+        """One list of acceptable readings per checkable word (words with kanji)."""
+        out = []
+        for tok in self.lines.get(ja, '').split(' '):
+            m = BTOK.match(tok)
+            if not m or not KANJI.search(m.group('head')):
+                continue
+            head, read, surf = m.group('head'), m.group('read'), m.group('surf')
+            cands = [read] if read else self.jmdict(head)
+            if not cands:
+                continue
+            surface = surf or head
+            if surface.startswith(head):
+                exp = cands   # 私(わたし){私の}: the reading is there as it is
+            else:
+                # a spelling variant: the surface's kana must fit the reading (種を蒔く{種をまく})
+                pat = '^' + re.sub(r'(\.\+\?)+', '.+?', ''.join('.+?' if KANJI.search(ch) else re.escape(kata(ch)) for ch in surface)) + '$'
+                exp = [c for c in cands if re.match(pat, kata(c))]
+                if not exp:
+                    # inflected: the reading without the okurigana that changed (受ける{受けた} -> うけ)
+                    p = 0
+                    while p < min(len(head), len(surface)) and head[p] == surface[p]:
+                        p += 1
+                    tail = head[p:]
+                    if p > 0 and tail and not KANJI.search(tail):
+                        exp = [c[:-len(tail)] for c in cands if hira(c).endswith(hira(tail)) and len(c) > len(tail)]
+            if exp:
+                out.append(exp)
+        return out
+
+    @staticmethod
+    def keys(c):
+        """pron() of a word on its own, plus how its first sound can come out after the word before it
+        (pron lengthens オ+ウ to オオ and エ+イ to エエ: を受けた -> オオケタ)."""
+        k = pron(c)
+        out = {k} if k else set()
+        if k[:1] == 'ウ':
+            out.add('オ' + k[1:])
+        elif k[:1] == 'イ':
+            out.add('エ' + k[1:])
+        return out
+
+    @classmethod
+    def fits(cls, reading, expected):
+        return all(any(k in reading for c in cands for k in cls.keys(c)) for cands in expected)
+
+
 class Sentences(Voicevox):
+    index = None
+
     def query(self, text):
         q = super().query(text)
         q['speedScale'] = 0.95
@@ -162,30 +242,43 @@ class Sentences(Voicevox):
             self.synth(q, dst_wav)
             return 'text', ''
         detail = f'voicevox {vv} / unidic {ud} / sudachi {sd}'
-        if toks is None or ud != sd:
-            return None, detail
-        for t in variants(toks):
-            q = self.query(t)
-            if spron(q.get('kana', '')) == ud:
-                self.synth(q, dst_wav)
-                return 'kana', detail
-        return None, detail
+        exp = self.index.expected(ja) if self.index else []
+        if not exp:
+            return None, detail + ' / no index'
+        if vv and Index.fits(vv, exp):
+            # VOICEVOX says every word the way the corpus index has it
+            self.synth(q, dst_wav)
+            return 'tanaka', detail
+        if toks is not None and ud and Index.fits(ud, exp):
+            for t in variants(toks):
+                q = self.query(t)
+                if spron(q.get('kana', '')) == ud:
+                    self.synth(q, dst_wav)
+                    return 'kana', detail
+        return None, detail + ' / index ' + ' '.join('|'.join(c) for c in exp)
 
 
-def load_sentences(app):
+def unpack_db(app):
     work = tempfile.mkdtemp(prefix='fusen-s-')
     dbpath = os.path.join(work, 'dict.db')
     with gzip.open(os.path.join(app, 'app/src/main/assets/dict.db.gz')) as src, open(dbpath, 'wb') as dst:
         shutil.copyfileobj(src, dst)
-    db = sqlite3.connect(dbpath)
+    return dbpath
+
+
+def load_sentences(app, dbpath=None):
+    path = dbpath or unpack_db(app)
+    db = sqlite3.connect(path)
     rows = [r[0] for r in db.execute('select ja from example order by id')]
     db.close()
-    shutil.rmtree(work, ignore_errors=True)
+    if dbpath is None:
+        shutil.rmtree(os.path.dirname(path), ignore_errors=True)
     return rows
 
 
 def render(a):
-    sents = load_sentences(a.app)
+    dbpath = unpack_db(a.app)
+    sents = load_sentences(a.app, dbpath)
     si, sn = (int(x) for x in a.shard.split('/'))
     mine = [(sid(ja), ja) for ja in sents if int(sid(ja), 16) % sn == si]
     if a.limit:
@@ -203,8 +296,9 @@ def render(a):
             todo.append((i, ja))
     print(f'reused {reused} from the published branch, {len(todo)} to render', flush=True)
     vv = Sentences(a.engine)
+    vv.index = Index(dbpath)
     tmp = tempfile.mkdtemp(prefix='fusen-wav-')
-    stats = {'text': 0, 'kana': 0, 'unchecked': 0, 'skipped': 0, 'error': 0}
+    stats = {'text': 0, 'tanaka': 0, 'kana': 0, 'unchecked': 0, 'skipped': 0, 'error': 0}
     notes = []
     t0 = time.time()
 
@@ -226,13 +320,13 @@ def render(a):
     with ThreadPoolExecutor(2) as ex:
         for i, ja, how, detail in ex.map(one, todo):
             stats[how] += 1
-            if how in ('kana', 'skipped', 'error') and len(notes) < 400:
+            if how in ('tanaka', 'kana', 'skipped', 'error') and len(notes) < 600:
                 notes.append(f'{how}\t{ja}\t{detail}')
             done += 1
             if done % 100 == 0:
                 print(f'  {done}/{len(todo)} ({time.time() - t0:.0f}s) {stats}', flush=True)
     print('stats', json.dumps(stats), flush=True)
-    for n in notes[:150]:
+    for n in notes[:250]:
         print('  ' + n, flush=True)
     with open(os.path.join(a.render, f'stats-{si}.json'), 'w', encoding='utf-8') as f:
         json.dump({'stats': stats, 'reused': reused, 'notes': notes}, f, ensure_ascii=False, indent=1)

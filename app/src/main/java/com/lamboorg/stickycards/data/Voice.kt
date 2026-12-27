@@ -38,7 +38,7 @@ class Voice(private val ctx: Context) {
         )
 
         /** Must match SENTENCE_VERSION in tools/audio/build_sentences.py. */
-        private const val SENTENCE_VERSION = "S1"
+        private const val SENTENCE_VERSION = "S2"
 
         /** File id of an example sentence's clip. */
         fun sentenceId(ja: String): String {
