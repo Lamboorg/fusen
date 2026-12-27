@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.WindowInsets
@@ -44,14 +46,10 @@ fun AppRoot(s: AppState) {
         if (!s.ready) {
             Loading(s)
         } else {
-            // While typing, the keyboard covers the tab bar; the screen above only moves up by the part of the keyboard
-            // that's taller than the tab bar (plain imePadding here left a gap the height of the tab bar).
-            val density = LocalDensity.current
-            val keyboard = WindowInsets.ime.getBottom(density)
-            val under = with(density) { TAB_BAR_HEIGHT.roundToPx() } + WindowInsets.navigationBars.getBottom(density)
-            val lift = with(density) { (keyboard - under).coerceAtLeast(0).toDp() }
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = lift)) {
+                // While typing, the keyboard covers the tab bar; the screen above only moves up by the part of the
+                // keyboard that's taller than the tab bar (plain imePadding here left a gap the height of the tab bar).
+                Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(KEYBOARD_ABOVE_TABS)) {
                     when (s.tab) {
                         0 -> BrowseScreen(s)
                         1 -> StudyScreen(s)
@@ -140,6 +138,10 @@ private fun LogoTile(ch: Char, level: Int) {
 
 /** The tab bar without the navigation bar under it: 1 dp line + 60 dp row. */
 private val TAB_BAR_HEIGHT = 61.dp
+
+/** The keyboard minus what the tab bar and the navigation bar already take up at the bottom. */
+private val KEYBOARD_ABOVE_TABS: WindowInsets
+    @Composable get() = WindowInsets.ime.exclude(WindowInsets.navigationBars.add(WindowInsets(bottom = TAB_BAR_HEIGHT)))
 
 @Composable
 private fun BottomTabs(s: AppState) {
