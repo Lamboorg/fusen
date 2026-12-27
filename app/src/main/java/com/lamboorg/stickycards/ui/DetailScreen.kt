@@ -165,14 +165,24 @@ private fun SentenceBody(s: AppState, sen: Detail.Sentence, tokens: List<Token>?
             if (list == null) {
                 Text(sen.ja, color = SheetText, fontSize = 26.sp)
             } else {
-                for (t in list) {
+                var i = 0
+                while (i < list.size) {
+                    val t = list[i]
+                    // punctuation sticks to the word before it, so a line never starts with 。
+                    var text = t.text
+                    var j = i + 1
+                    while (j < list.size && !list[j].known && list[j].text.none { Kana.isJapanese(it) && it != '。' && it != '、' }) {
+                        text += list[j].text
+                        j++
+                    }
                     Text(
-                        t.text, fontSize = 26.sp,
+                        text, fontSize = 26.sp,
                         color = if (t.highlight) Color(0xFFFF8A80) else SheetText,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
                             .clickable(enabled = t.known) { open(t.entries.first()) },
                     )
+                    i = j
                 }
             }
         }

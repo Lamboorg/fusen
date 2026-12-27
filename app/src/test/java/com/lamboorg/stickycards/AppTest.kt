@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.assertTextContains
 import androidx.test.core.app.ApplicationProvider
 import com.lamboorg.stickycards.data.CardKind
 import com.lamboorg.stickycards.data.Translator
@@ -208,7 +209,10 @@ class UiSmokeTest {
 
         // 翻訳
         tap("翻訳")
+        waitFor("貼り付け")
         rule.onNode(hasSetTextAction()).performTextInput("昨日、本を読んでいました")
+        idle()
+        rule.onNode(hasSetTextAction()).assertTextContains("読んでいました")
         tap("翻訳", last = true)
         waitFor("読んでいました")
 

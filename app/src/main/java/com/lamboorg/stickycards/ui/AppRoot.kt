@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -44,10 +45,14 @@ fun AppRoot(s: AppState) {
         if (!s.ready) {
             Loading(s)
         } else {
-            // while typing, the keyboard covers the tab bar (no gap above the keyboard)
-            val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-            Column(Modifier.fillMaxSize().imePadding()) {
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+            // While typing, the keyboard covers the tab bar; the screen above only moves up by the part of the keyboard
+            // that's taller than the tab bar (plain imePadding here left a gap the height of the tab bar).
+            val density = LocalDensity.current
+            val keyboard = WindowInsets.ime.getBottom(density)
+            val under = with(density) { TAB_BAR_HEIGHT.roundToPx() } + WindowInsets.navigationBars.getBottom(density)
+            val lift = with(density) { (keyboard - under).coerceAtLeast(0).toDp() }
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = lift)) {
                     when (s.tab) {
                         0 -> BrowseScreen(s)
                         1 -> StudyScreen(s)
@@ -56,7 +61,7 @@ fun AppRoot(s: AppState) {
                         else -> SettingsScreen(s)
                     }
                 }
-                if (!typing) BottomTabs(s)
+                BottomTabs(s)
             }
             if (s.listSettings) Overlay { ListSettingsScreen(s) }
             if (s.audioScreen) Overlay { AudioScreen(s) }
@@ -130,6 +135,9 @@ private fun LogoTile(ch: Char, level: Int) {
         Text(ch.toString(), color = Color(0xFF2F3E62), fontSize = 24.sp)
     }
 }
+
+/** The tab bar without the navigation bar under it: 1 dp line + 60 dp row. */
+private val TAB_BAR_HEIGHT = 61.dp
 
 @Composable
 private fun BottomTabs(s: AppState) {
