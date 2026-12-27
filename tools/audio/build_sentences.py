@@ -4,12 +4,13 @@
 Readings are checked. VOICEVOX's reading (OpenJTalk, the kana of its /audio_query) is kept when it agrees with
 UniDic (MeCab via fugashi) or Sudachi. When it agrees with neither, the Tanaka corpus' own word index decides
 (tanaka_index.tsv.gz: the words of each sentence with their readings, checked by hand; readings that aren't given
-come from JMdict): VOICEVOX is kept if every word's reading is in what it says; otherwise, if UniDic's reading fits
-the index, the kanji words are spelled out in kana as UniDic reads them, synthesised again and checked again.
+come from JMdict). If UniDic and Sudachi agree and fit the index, VOICEVOX is the odd one out: the kanji words are
+spelled out in kana as UniDic reads them, synthesised again and checked again. Otherwise VOICEVOX is kept if every
+word's reading is in what it says, or UniDic's reading is used if that fits.
 Anything else gets no clip, so the app never plays a reading that might be wrong. Sentences with numbers or Latin
 letters are left to VOICEVOX.
 
-The app finds a clip by its id, sha1(SENTENCE_VERSION + TAB + sentence)[:14] (data/Voice.kt sentenceId()), at
+The app finds a clip by its id, sha1(ID_SALT + TAB + sentence)[:14] (data/Voice.kt sentenceId()), at
 s/<first 2 chars of id>/<id>.ogg on the audio branch (fetched one at a time when tapped), and in the s1, s2, ...
 zip packs (for downloading all of them).
 
@@ -34,7 +35,10 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_audio import Voicevox, hira, kata, pron, transcode  # noqa: E402
 
-SENTENCE_VERSION = 'S2'
+# Clip ids are sha1(ID_SALT + TAB + sentence): they never change, so the app's links stay valid.
+# CONTENT_VERSION goes in the manifest; when it changes, the app drops the clips it has cached.
+ID_SALT = 'S2'
+CONTENT_VERSION = 'S3'
 PART_BYTES = 90 * 1024 * 1024   # GitHub serves files up to 100 MB
 
 JP = re.compile(r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff々〆ヶ]')
@@ -43,7 +47,7 @@ NUM_LATIN = re.compile(r'[0-9０-９A-Za-zＡ-Ｚａ-ｚ]')
 
 
 def sid(ja):
-    return hashlib.sha1(f'{SENTENCE_VERSION}\t{ja}'.encode()).hexdigest()[:14]
+    return hashlib.sha1(f'{ID_SALT}\t{ja}'.encode()).hexdigest()[:14]
 
 
 _tagger = None
@@ -224,38 +228,46 @@ class Sentences(Voicevox):
         q['postPhonemeLength'] = 0.15
         return q
 
-    def sentence(self, ja, dst_wav):
+    def decide(self, ja):
         """
-        Returns (how, detail). how: 'text' (VOICEVOX's reading agrees with UniDic or Sudachi), 'kana' (VOICEVOX
-        disagreed with both, which agree with each other: their reading was spelled out in kana), 'unchecked'
-        (numbers / Latin letters), or None (no clip: nobody agrees, so the reading can't be guaranteed).
+        Returns (how, query, detail). how: 'text' (VOICEVOX's reading agrees with UniDic or Sudachi), 'tanaka'
+        (it fits the corpus index), 'unchecked' (numbers / Latin letters): all three read the sentence as written;
+        'kana' (the kanji spelled out as UniDic reads them); None: no clip, the reading can't be guaranteed.
         """
+        q = self.query(ja)
         if NUM_LATIN.search(ja):
-            self.synth(self.query(ja), dst_wav)
-            return 'unchecked', ''
+            return 'unchecked', q, ''
         toks = unidic(ja)
         ud = spron(''.join(p for _, _, p in toks)) if toks is not None else None
         sd = sudachi_reading(ja)
-        q = self.query(ja)
         vv = spron(q.get('kana', ''))
         if vv and (vv == ud or vv == sd):
-            self.synth(q, dst_wav)
-            return 'text', ''
+            return 'text', q, ''
         detail = f'voicevox {vv} / unidic {ud} / sudachi {sd}'
         exp = self.index.expected(ja) if self.index else []
         if not exp:
-            return None, detail + ' / no index'
-        if vv and Index.fits(vv, exp):
-            # VOICEVOX says every word the way the corpus index has it
-            self.synth(q, dst_wav)
-            return 'tanaka', detail
-        if toks is not None and ud and Index.fits(ud, exp):
+            return None, None, detail + ' / no index'
+        vv_fits = bool(vv) and Index.fits(vv, exp)
+        ud_fits = toks is not None and bool(ud) and Index.fits(ud, exp)
+
+        def spelled():
             for t in variants(toks):
-                q = self.query(t)
-                if spron(q.get('kana', '')) == ud:
-                    self.synth(q, dst_wav)
-                    return 'kana', detail
-        return None, detail + ' / index ' + ' '.join('|'.join(c) for c in exp)
+                k = self.query(t)
+                if spron(k.get('kana', '')) == ud:
+                    return k
+            return None
+
+        if ud_fits and ud == sd:
+            k = spelled()
+            if k is not None:
+                return 'kana', k, detail
+        if vv_fits:
+            return 'tanaka', q, detail
+        if ud_fits:
+            k = spelled()
+            if k is not None:
+                return 'kana', k, detail
+        return None, None, detail + ' / index ' + ' '.join('|'.join(c) for c in exp)
 
 
 def unpack_db(app):
@@ -285,33 +297,33 @@ def render(a):
         mine = mine[:a.limit]
     os.makedirs(a.render, exist_ok=True)
     print(f'shard {si}/{sn}: {len(mine)} of {len(sents)} sentences', flush=True)
-    todo = []
+    todo = list(mine)
     reused = 0
-    for i, ja in mine:
-        old = os.path.join(a.prev, 's', i[:2], i + '.ogg') if a.prev else ''
-        if old and os.path.exists(old):
-            shutil.copy(old, os.path.join(a.render, i + '.ogg'))
-            reused += 1
-        else:
-            todo.append((i, ja))
-    print(f'reused {reused} from the published branch, {len(todo)} to render', flush=True)
     vv = Sentences(a.engine)
     vv.index = Index(dbpath)
     tmp = tempfile.mkdtemp(prefix='fusen-wav-')
-    stats = {'text': 0, 'tanaka': 0, 'kana': 0, 'unchecked': 0, 'skipped': 0, 'error': 0}
+    stats = {'text': 0, 'tanaka': 0, 'kana': 0, 'unchecked': 0, 'skipped': 0, 'error': 0, 'reused': 0}
+    hows = []
     notes = []
     t0 = time.time()
 
     def one(job):
         i, ja = job
         wav = os.path.join(tmp, i + '.wav')
+        dst = os.path.join(a.render, i + '.ogg')
         try:
-            how, detail = vv.sentence(ja, wav)
+            how, q, detail = vv.decide(ja)
+            if how is None:
+                return i, ja, 'skipped', detail
+            # the published clip was made from the sentence as written with the same settings: same audio
+            old = os.path.join(a.prev, 's', i[:2], i + '.ogg') if a.prev else ''
+            if how != 'kana' and old and os.path.exists(old):
+                shutil.copy(old, dst)
+                return i, ja, how + '+', detail
+            vv.synth(q, wav)
         except Exception as e:
             return i, ja, 'error', str(e)
-        if how is None:
-            return i, ja, 'skipped', detail
-        ok = transcode(wav, os.path.join(a.render, i + '.ogg'), bitrate='16k', application='voip')
+        ok = transcode(wav, dst, bitrate='16k', application='voip')
         if os.path.exists(wav):
             os.remove(wav)
         return i, ja, how if ok else 'error', detail
@@ -319,7 +331,11 @@ def render(a):
     done = 0
     with ThreadPoolExecutor(2) as ex:
         for i, ja, how, detail in ex.map(one, todo):
+            if how.endswith('+'):
+                how = how[:-1]
+                stats['reused'] += 1
             stats[how] += 1
+            hows.append(f'{i}\t{how}')
             if how in ('tanaka', 'kana', 'skipped', 'error') and len(notes) < 600:
                 notes.append(f'{how}\t{ja}\t{detail}')
             done += 1
@@ -328,6 +344,8 @@ def render(a):
     print('stats', json.dumps(stats), flush=True)
     for n in notes[:250]:
         print('  ' + n, flush=True)
+    with open(os.path.join(a.render, f'how-{si}.tsv'), 'w', encoding='utf-8') as f:
+        f.write('\n'.join(hows) + '\n')
     with open(os.path.join(a.render, f'stats-{si}.json'), 'w', encoding='utf-8') as f:
         json.dump({'stats': stats, 'reused': reused, 'notes': notes}, f, ensure_ascii=False, indent=1)
     shutil.rmtree(tmp, ignore_errors=True)
@@ -372,7 +390,13 @@ def merge(a):
         manifest['packs'].append({'id': pid, 'name': name, 'file': f'{pid}.zip', 'bytes': os.path.getsize(zpath),
                                   'files': len(part), 'words': len(part)})
         print(f'pack {pid}: {len(part)} sentences, {os.path.getsize(zpath) / 1e6:.1f} MB', flush=True)
-    manifest['sentences'] = {'version': SENTENCE_VERSION, 'count': len(have)}
+    manifest['sentences'] = {'version': CONTENT_VERSION, 'count': len(have)}
+    # how each clip was made (text / tanaka / kana / unchecked), for the next rebuild
+    with open(os.path.join(a.out, 's', 'how.tsv'), 'w', encoding='utf-8') as f:
+        for d in [d for d in a.merge.split(',') if d]:
+            for fn in sorted(os.listdir(d)):
+                if fn.startswith('how-') and fn.endswith('.tsv'):
+                    f.write(open(os.path.join(d, fn), encoding='utf-8').read())
     with open(mpath, 'w', encoding='utf-8') as f:
         json.dump(manifest, f, ensure_ascii=False, indent=1)
     total = {}

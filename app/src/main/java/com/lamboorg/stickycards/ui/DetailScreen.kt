@@ -42,7 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -273,13 +272,11 @@ private fun LevelBar(s: AppState, card: Card, modifier: Modifier = Modifier) {
     ) {
         for (lv in 0..4) {
             val cur = lv == level
-            StickyNote(
-                lv,
+            Box(
                 Modifier
                     .weight(1f)
                     .height(56.dp)
                     .offset(y = if (cur) (-6).dp else 0.dp)
-                    .alpha(if (cur) 1f else 0.72f)
                     .described("色 ${LevelLabels[lv]}")
                     .clickable {
                         val st = d.state(card)
@@ -288,12 +285,15 @@ private fun LevelBar(s: AppState, card: Card, modifier: Modifier = Modifier) {
                         if (lv == 4) st.greenAt = System.currentTimeMillis()
                         s.changed()
                     },
-                bandHeight = 12.dp,
             ) {
-                Text(
-                    "${counts[lv]}", color = Color(0xFF333333), maxLines = 1,
-                    fontSize = if (cur) 22.sp else 19.sp, fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal,
-                )
+                StickyNote(lv, Modifier.fillMaxSize(), bandHeight = 12.dp) {
+                    Text(
+                        "${counts[lv]}", color = Color(0xFF333333), maxLines = 1,
+                        fontSize = if (cur) 22.sp else 19.sp, fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+                // the other colours: solid, just darker (not see-through)
+                if (!cur) Box(Modifier.matchParentSize().background(Color(0x47000000)))
             }
         }
     }
