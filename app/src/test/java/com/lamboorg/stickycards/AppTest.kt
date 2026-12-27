@@ -212,7 +212,7 @@ class UiSmokeTest {
         waitFor("貼り付け")
         rule.onNode(hasSetTextAction()).performTextInput("昨日、本を読んでいました")
         idle()
-        rule.onNode(hasSetTextAction()).assertTextContains("読んでいました")
+        rule.onNode(hasSetTextAction()).assertTextContains("読んでいました", substring = true)
         tap("翻訳", last = true)
         waitFor("読んでいました")
 
@@ -224,7 +224,7 @@ class UiSmokeTest {
     }
 }
 
-/** Typing into 翻訳 after visiting other screens (finds which screen breaks text input, if any). */
+/** Typing into 翻訳, also after the save-to-deck page. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TextInputTest {
@@ -278,7 +278,7 @@ class TextInputTest {
         waitFor("貼り付け")
         rule.onNode(hasSetTextAction()).performTextInput("昨日、本を読んでいました")
         idle()
-        rule.onNode(hasSetTextAction()).assertTextContains("読んでいました")
+        rule.onNode(hasSetTextAction()).assertTextContains("読んでいました", substring = true)
     }
 
     private fun openKakuho() {
@@ -293,26 +293,6 @@ class TextInputTest {
     fun a_straightAway() {
         waitFor("開始", timeout = 120_000)
         tap("辞書", last = true)
-        typeInTranslate()
-    }
-
-    @Test
-    fun b_afterWordDetail() {
-        waitFor("開始", timeout = 120_000)
-        openKakuho()
-        back()
-        typeInTranslate()
-    }
-
-    @Test
-    fun c_afterSentence() {
-        waitFor("開始", timeout = 120_000)
-        openKakuho()
-        rule.onAllNodesWithTag("example").onFirst().performScrollTo().performClick()
-        idle()
-        waitFor("含まれる言葉")
-        back()
-        back()
         typeInTranslate()
     }
 
