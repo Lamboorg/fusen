@@ -81,7 +81,15 @@ class AppState(val app: StickyApp, private val scope: CoroutineScope) {
         app.flush = { flushSync() }
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { app.openDict { p -> progress = p } }
+                withContext(Dispatchers.IO) {
+                    app.openDict { p -> progress = p }
+                    // the audio built into the APK (release builds)
+                    try {
+                        app.voice.prepare()
+                    } catch (e: Exception) {
+                        // fall back to downloadable packs
+                    }
+                }
                 val d = withContext(Dispatchers.IO) { app.store.load(app.settings.currentDeck) }
                 deck = d
                 rev++
@@ -177,7 +185,7 @@ class AppState(val app: StickyApp, private val scope: CoroutineScope) {
         val forms = if (e != null) e.kanji + e.kana else emptyList()
         val clips = app.voice.clipsFor(word, reading.ifEmpty { e?.reading ?: "" }, forms, settings.kansaiVoice)
         for (c in clips) {
-            val f = app.voice.fileOf(c)
+            val f = app.voice.refOf(c)
             if (f != null) {
                 app.voice.play(f, times)
                 return
@@ -194,11 +202,11 @@ class AppState(val app: StickyApp, private val scope: CoroutineScope) {
         app.speaker.stop()
     }
 
-    /** An example sentence: its VOICEVOX clip (downloaded on first play, a few KB), else the phone's TTS. */
+    /** An example sentence: its VOICEVOX clip (built in, or downloaded on first play), else the phone's TTS. */
     fun speakSentence(ja: String) {
         scope.launch {
             val r = app.voice.sentenceAudio(ja)
-            val f = r.file
+            val f = r.ref
             if (f != null) {
                 app.voice.play(f, 1)
                 return@launch
@@ -226,7 +234,7 @@ class AppState(val app: StickyApp, private val scope: CoroutineScope) {
 
     private fun playClip(clip: VoiceClip?, times: Int): Boolean {
         if (clip == null) return false
-        val f = app.voice.fileOf(clip)
+        val f = app.voice.refOf(clip)
         if (f != null) {
             app.voice.play(f, times)
             return true
@@ -236,6 +244,7 @@ class AppState(val app: StickyApp, private val scope: CoroutineScope) {
     }
 
     private fun offerPack(c: VoiceClip) {
+        if (app.voice.bundled) return
         val p = app.voice.packOf(c) ?: return
         if (!downloads.containsKey(p.id) && prompted.add(p.id)) packPrompt = p
     }

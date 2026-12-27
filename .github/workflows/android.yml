@@ -29,6 +29,23 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # All the audio goes inside the release APK (no downloads, works with a private repo)
+      - name: Audio from the audio branch
+        uses: actions/checkout@v4
+        with:
+          ref: audio
+          path: audio-branch
+          sparse-checkout: |
+            /manifest.json
+            /index.tsv
+            /*.zip
+          sparse-checkout-cone-mode: false
+
+      - name: Bundle the audio
+        run: |
+          python3 tools/bundle_audio.py audio-branch bundled-audio/audio
+          rm -rf audio-branch
+
       - name: Signing key from secrets (optional)
         env:
           KEYSTORE_B64: ${{ secrets.LAMBOORG_KEYSTORE_B64 }}
@@ -68,8 +85,11 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "file=Fusen-$VERSION.apk" >> "$GITHUB_OUTPUT"
 
+      # releases carry the APK; artifacts (they count against storage) only for pull requests
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
         with:
+          retention-days: 3
           name: ${{ steps.apk.outputs.file }}
           path: ${{ steps.apk.outputs.file }}
 

@@ -7,3 +7,5 @@ local.properties
 captures/
 .kotlin/
 __pycache__/
+bundled-audio/
+audio-branch/

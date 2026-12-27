@@ -330,7 +330,7 @@ class VoicePackTest {
         val err = job.getCompletionExceptionOrNull()
         org.junit.Assume.assumeTrue("voice packs not reachable: $err", job.isCompleted && err == null)
         val d = app.store.load("jlpt_vocab_n5")
-        val missing = d.cards.filter { c -> v.clipsFor(c.q, c.reading, emptyList(), true).none { v.fileOf(it) != null } }
+        val missing = d.cards.filter { c -> v.clipsFor(c.q, c.reading, emptyList(), true).none { v.refOf(it) != null } }
         assertTrue(missing.joinToString { it.q }, missing.isEmpty())
         assertTrue(v.voiceCredit.orEmpty().startsWith("VOICEVOX:"))
     }

@@ -22,12 +22,17 @@ class PackInfo(val id: String, val name: String, val file: String, val bytes: Lo
     val sentences: Boolean get() = id.length >= 2 && id[0] == 's' && id[1].isDigit()
 }
 
-/** A sentence clip: the file, or why there is none. */
-class SentenceAudio(val file: File?, val offline: Boolean)
+/** Where a clip's sound is: a downloaded file, or a slice of the audio built into the APK. */
+class AudioRef(val file: File?, val offset: Long = 0, val length: Long = 0)
+
+/** A sentence clip, or why there is none. */
+class SentenceAudio(val ref: AudioRef?, val offline: Boolean)
 
 /**
- * Real pronunciation audio (Kanji alive + WaniKani recordings, VOICEVOX for the rest), downloaded as packs
- * from the repo's `audio` branch. Every clip's reading was checked against the dictionary when the packs were built.
+ * Real pronunciation audio (Kanji alive + WaniKani recordings, VOICEVOX for the rest). Every clip's reading was
+ * checked against the dictionary when the packs were built.
+ * Release builds carry all of it in assets/audio (audio.bin + audio.idx, see tools/bundle_audio.py), so nothing is
+ * downloaded. Builds without it (debug) fall back to downloading packs from the repo's `audio` branch.
  */
 class Voice(private val ctx: Context) {
     companion object {
@@ -39,6 +44,8 @@ class Voice(private val ctx: Context) {
 
         /** Must match ID_SALT in tools/audio/build_sentences.py (ids never change; see sentencesVersion). */
         private const val ID_SALT = "S2"
+
+        private const val BUNDLE = "audio"
 
         /** File id of an example sentence's clip. */
         fun sentenceId(ja: String): String {
@@ -54,6 +61,13 @@ class Voice(private val ctx: Context) {
 
     @Volatile
     private var index: Map<String, List<VoiceClip>>? = null
+
+    /** key -> (offset shl 24) or length in assets/audio/audio.bin; null when the APK has no built-in audio. */
+    @Volatile
+    private var bundle: Map<String, Long>? = null
+
+    /** All the audio is inside the app (no downloads). */
+    val bundled: Boolean get() = bundle != null
 
     var packs by mutableStateOf<List<PackInfo>>(emptyList())
         private set
@@ -82,26 +96,59 @@ class Voice(private val ctx: Context) {
         val m = File(dir, "manifest.json")
         if (m.exists()) parseManifest(m.readText())
         val f = File(dir, "index.tsv")
-        if (f.exists()) {
-            val map = HashMap<String, MutableList<VoiceClip>>()
-            f.forEachLine { line ->
-                val p = line.split('\t')
-                if (p.size >= 5 && p[2].isNotEmpty()) {
-                    val k = if (p[2] == "K") "K\t" + p[0] else key(p[0], p[1])
-                    map.getOrPut(k) { ArrayList() } += VoiceClip(p[2][0], p[3], p[4])
-                }
-            }
-            index = map
-        }
+        if (f.exists()) f.bufferedReader().useLines { parseIndex(it) }
     }
 
-    private fun parseManifest(text: String) {
+    private fun parseIndex(lines: Sequence<String>) {
+        val map = HashMap<String, MutableList<VoiceClip>>()
+        for (line in lines) {
+            val p = line.split('\t')
+            if (p.size >= 5 && p[2].isNotEmpty()) {
+                val k = if (p[2] == "K") "K\t" + p[0] else key(p[0], p[1])
+                map.getOrPut(k) { ArrayList() } += VoiceClip(p[2][0], p[3], p[4])
+            }
+        }
+        index = map
+    }
+
+    /**
+     * Loads the built-in audio's index (IO thread, once at start). Packs that older versions downloaded are
+     * duplicates then, so they're deleted.
+     */
+    fun prepare() {
+        if (bundle != null) return
+        val map = HashMap<String, Long>(65_536)
+        try {
+            ctx.assets.open("$BUNDLE/audio.idx").bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    val a = line.indexOf('\t')
+                    val b = line.indexOf('\t', a + 1)
+                    if (a <= 0 || b <= a) continue
+                    val off = line.substring(a + 1, b).toLongOrNull() ?: continue
+                    val len = line.substring(b + 1).toLongOrNull() ?: continue
+                    map[line.substring(0, a)] = (off shl 24) or len
+                }
+            }
+            if (map.isEmpty()) return
+            ctx.assets.open("$BUNDLE/index.tsv").bufferedReader().useLines { parseIndex(it) }
+            dir.listFiles()?.forEach { it.deleteRecursively() }
+            parseManifest(ctx.assets.open("$BUNDLE/manifest.json").use { it.readBytes().toString(Charsets.UTF_8) }, cache = false)
+        } catch (e: java.io.IOException) {
+            return // no built-in audio in this build
+        }
+        bundle = map
+        installedRev++
+    }
+
+    private fun slice(v: Long) = AudioRef(null, v ushr 24, v and 0xFFFFFFL)
+
+    private fun parseManifest(text: String, cache: Boolean = true) {
         val o = JSONObject(text)
         // the sentence clips were rebuilt (better readings): forget the ones fetched before
         val sv = o.optJSONObject("sentences")?.optString("version").orEmpty()
         val mark = File(sentenceCache, "version")
-        val had = if (mark.exists()) mark.readText() else ""
-        if (sv.isNotEmpty() && sv != had) {
+        val had = if (cache && mark.exists()) mark.readText() else ""
+        if (cache && sv.isNotEmpty() && sv != had) {
             sentenceCache.listFiles()?.forEach { if (it.name.endsWith(".ogg")) it.delete() }
             mark.writeText(sv)
         }
@@ -115,7 +162,7 @@ class Voice(private val ctx: Context) {
 
     val hasIndex: Boolean get() = index != null
 
-    fun isInstalled(pack: String) = File(dir, "$pack/.done").exists()
+    fun isInstalled(pack: String) = bundle != null || File(dir, "$pack/.done").exists()
 
     private fun get(url: String): HttpURLConnection {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -152,6 +199,7 @@ class Voice(private val ctx: Context) {
 
     /** Fetches the pack list and the word index (small). */
     suspend fun refresh() = withContext(Dispatchers.IO) {
+        if (bundle != null) return@withContext
         val manifest = fetch("manifest.json").let { c -> try { c.inputStream.readBytes().toString(Charsets.UTF_8) } finally { c.disconnect() } }
         val tmp = File(dir, "index.tsv.tmp")
         fetch("index.tsv").let { c -> try { c.inputStream.use { inp -> tmp.outputStream().use { inp.copyTo(it) } } } finally { c.disconnect() } }
@@ -209,13 +257,14 @@ class Voice(private val ctx: Context) {
      */
     suspend fun sentenceAudio(ja: String): SentenceAudio = withContext(Dispatchers.IO) {
         val id = sentenceId(ja)
+        bundle?.let { b -> return@withContext SentenceAudio(b["s/$id"]?.let { slice(it) }, false) }
         for (p in packs) {
             if (!p.sentences) continue
             val f = File(dir, "${p.id}/$id.ogg")
-            if (f.exists()) return@withContext SentenceAudio(f, false)
+            if (f.exists()) return@withContext SentenceAudio(AudioRef(f), false)
         }
         val cached = File(sentenceCache, "$id.ogg")
-        if (cached.exists() && cached.length() > 0) return@withContext SentenceAudio(cached, false)
+        if (cached.exists() && cached.length() > 0) return@withContext SentenceAudio(AudioRef(cached), false)
         try {
             val c = fetch("s/${id.take(2)}/$id.ogg")
             val tmp = File(sentenceCache, "$id.part")
@@ -224,7 +273,7 @@ class Voice(private val ctx: Context) {
             } finally {
                 c.disconnect()
             }
-            if (tmp.length() > 0 && tmp.renameTo(cached)) SentenceAudio(cached, false) else SentenceAudio(null, false)
+            if (tmp.length() > 0 && tmp.renameTo(cached)) SentenceAudio(AudioRef(cached), false) else SentenceAudio(null, false)
         } catch (e: java.io.IOException) {
             // "HTTP 404": this sentence has no clip; anything else: no connection
             SentenceAudio(null, e.message?.startsWith("HTTP 4") != true)
@@ -252,18 +301,30 @@ class Voice(private val ctx: Context) {
 
     fun kanjiClip(ch: String): VoiceClip? = index?.get("K\t$ch")?.firstOrNull()
 
-    fun fileOf(c: VoiceClip): File? = File(dir, "${c.pack}/${c.file}.ogg").takeIf { it.exists() }
+    /** The clip's sound: built in, or a downloaded pack's file; null when its pack isn't downloaded. */
+    fun refOf(c: VoiceClip): AudioRef? {
+        bundle?.let { b -> return b["${c.pack}/${c.file}"]?.let { slice(it) } }
+        return File(dir, "${c.pack}/${c.file}.ogg").takeIf { it.exists() }?.let { AudioRef(it) }
+    }
 
     fun packOf(c: VoiceClip): PackInfo? = packs.firstOrNull { it.id == c.pack }
 
-    fun play(f: File, times: Int) {
+    fun play(ref: AudioRef, times: Int) {
         stop()
         val mp = MediaPlayer()
         try {
             mp.setAudioAttributes(
                 AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
             )
-            mp.setDataSource(f.path)
+            val f = ref.file
+            if (f != null) {
+                mp.setDataSource(f.path)
+            } else {
+                // a slice of the uncompressed audio.bin inside the APK; the descriptor can be closed right after
+                ctx.assets.openFd("$BUNDLE/audio.bin").use { afd ->
+                    mp.setDataSource(afd.fileDescriptor, afd.startOffset + ref.offset, ref.length)
+                }
+            }
             var left = times.coerceAtLeast(1)
             mp.setOnPreparedListener { it.start() }
             mp.setOnCompletionListener {

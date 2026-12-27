@@ -200,7 +200,12 @@ fun SettingsScreen(s: AppState) {
             SectionHeader("音声")
             val voice = s.app.voice
             val installed = remember(voice.installedRev, voice.packs) { voice.packs.count { voice.isInstalled(it.id) } }
-            NavRow("音声パック（本物の声）", if (voice.packs.isEmpty()) null else "$installed/${voice.packs.size}", OtherAccent) { s.audioScreen = true }
+            val audioSub = when {
+                voice.bundled -> "内蔵"
+                voice.packs.isEmpty() -> null
+                else -> "$installed/${voice.packs.size}"
+            }
+            NavRow(if (voice.bundled) "音声（本物の声）" else "音声パック（本物の声）", audioSub, OtherAccent) { s.audioScreen = true }
             NavRow("自動音声", listOf("なし", "1回再生", "2回再生")[st.autoAudio.coerceIn(0, 2)], OtherAccent) { page = "audio" }
 
             SectionHeader("その他")

@@ -64,6 +64,14 @@ android {
         buildConfig = true
     }
 
+    // Release builds carry all the audio (tools/audio/bundle.py writes bundled-audio/ in CI): one stored,
+    // uncompressed audio.bin that the app plays slices of straight from the APK.
+    // (Google Play's 200 MB base limit will need this moved into an install-time asset pack.)
+    sourceSets.getByName("release").assets.srcDir(rootProject.file("bundled-audio"))
+    androidResources {
+        noCompress += "bin"
+    }
+
     packaging {
         resources {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/*.kotlin_module")

@@ -56,12 +56,12 @@ fun AudioScreen(s: AppState) {
     val rev = v.installedRev
     val packs = v.packs
     Column(Modifier.fillMaxSize()) {
-        TopBar(left = { BackButton("設定", { s.audioScreen = false }) }, center = { TitleText("音声パック") })
+        TopBar(left = { BackButton("設定", { s.audioScreen = false }) }, center = { TitleText(if (v.bundled) "音声" else "音声パック") })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Text(
                 "本物の声を優先します：Kanji alive と WaniKani のネイティブの録音。録音がない言葉、漢字の読みと例文は " +
                     "${v.voiceCredit ?: "VOICEVOX"} の声です。どのファイルも辞書の読みと一致するものだけを使うので、読み間違いはありません。" +
-                    "ダウンロードした後はオフラインで使えます。",
+                    if (v.bundled) "すべての音声はアプリに入っているので、ダウンロードは要りません（オフラインでOK）。" else "ダウンロードした後はオフラインで使えます。",
                 color = pal.text, fontSize = 14.sp,
                 modifier = Modifier.fillMaxWidth().background(pal.row).padding(16.dp),
             )
@@ -79,7 +79,7 @@ fun AudioScreen(s: AppState) {
             } else {
                 SectionHeader("言葉と漢字")
                 for (p in packs.filter { !it.sentences }) PackRow(s, p, rev)
-                val missing = packs.filter { !it.sentences && !v.isInstalled(it.id) && !s.downloads.containsKey(it.id) }
+                val missing = packs.filter { !it.sentences && !v.isInstalled(it.id) && !s.downloads.containsKey(it.id) }.takeUnless { v.bundled }.orEmpty()
                 if (missing.isNotEmpty()) {
                     NavRow("全部ダウンロード（${mb(missing.sumOf { it.bytes })}）", titleColor = Accent) {
                         missing.forEach { s.downloadPack(it) }
@@ -87,14 +87,16 @@ fun AudioScreen(s: AppState) {
                 }
                 val sentencePacks = packs.filter { it.sentences }
                 SectionHeader("例文")
-                Text(
+                if (!v.bundled) Text(
                     "例文をタップして🔊を押すと、その文の音声（数KB）をダウンロードして読みます。" +
                         "オフラインでも聞きたい時は、ここで全部ダウンロードできます。",
                     color = pal.sub, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().background(pal.row).padding(horizontal = 16.dp, vertical = 10.dp),
                 )
                 for (p in sentencePacks) PackRow(s, p, rev)
-                val used = remember(rev) { v.installedBytes() }
-                Text("使用中: ${mb(used)}", color = pal.sub, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+                if (!v.bundled) {
+                    val used = remember(rev) { v.installedBytes() }
+                    Text("使用中: ${mb(used)}", color = pal.sub, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+                }
             }
             SectionHeader("設定")
             SwitchRow(
@@ -136,6 +138,7 @@ private fun PackRow(s: AppState, p: PackInfo, rev: Int) {
         }
         Spacer(Modifier.width(10.dp))
         when {
+            v.bundled -> Text("内蔵", color = pal.sub, fontSize = 15.sp)
             progress != null -> Text("${(progress * 100).toInt()}%", color = pal.sub)
             installed -> BarButton("削除", { v.delete(p) }, Color(0xFFE53935))
             else -> BarButton("ダウンロード", { s.downloadPack(p) })

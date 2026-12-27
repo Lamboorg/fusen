@@ -2,8 +2,8 @@
 
 An Android kanji & vocabulary app built on sticky notes: every card is a "fusen" that goes from red to green,
 you can see your piles grow, browse the whole deck as one zoomable wall of stickies, write kanji by hand and compare
-them with the real strokes, and look anything up in an offline dictionary. Everything works offline (except ニュース
-and example-sentence audio you haven't downloaded yet).
+them with the real strokes, and look anything up in an offline dictionary. Everything works offline except ニュース: all the audio
+(about 49,000 clips, ~340 MB) is inside the release APK.
 
 ## Download
 
@@ -40,7 +40,9 @@ Japanese into dictionary words; ニュース reads BBC News Japan / NHK headline
 **音声**: real voices first (Kanji alive and WaniKani recordings), VOICEVOX (九州そら) for the rest and for every
 example sentence. Every clip's reading is checked when the packs are built: word clips must match the dictionary
 reading; sentence clips must match UniDic or Sudachi (otherwise the kanji are spelled out in kana and checked again,
-or the sentence gets no clip). Packs are built by `tools/audio/` on CI and published on the `audio` branch.
+or the sentence gets no clip). Packs are built by `tools/audio/` on CI and published on the `audio` branch;
+the Android workflow packs them into the release APK with `tools/bundle_audio.py` (one uncompressed `audio.bin`
+the app plays slices of). Debug builds don't carry it and download packs instead.
 
 ## Building
 
