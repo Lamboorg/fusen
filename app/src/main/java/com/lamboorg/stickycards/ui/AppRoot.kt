@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,13 +75,16 @@ fun AppRoot(s: AppState) {
             s.packPrompt?.let { p -> PackPrompt(s, p) }
         }
         s.message?.let { m ->
-            Box(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 8.dp), contentAlignment = Alignment.TopCenter) {
+            // near the bottom like an Android toast, and taps go through it (it used to cover the top bar's buttons)
+            Box(
+                Modifier.fillMaxSize().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 84.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
                 Text(
                     m, color = Color.White, fontSize = 15.sp, textAlign = TextAlign.Center,
                     modifier = Modifier
                         .clip(RoundedCornerShape(18.dp))
                         .background(Color(0xE6303030))
-                        .clickable { s.message = null }
                         .padding(horizontal = 18.dp, vertical = 10.dp),
                 )
             }
