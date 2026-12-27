@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
             val state = remember {
                 AppState(app, scope).also { st ->
+                    app.ui = st
                     st.start()
                     if (!shared.isNullOrBlank()) st.share(shared)
                 }

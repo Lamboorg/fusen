@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -40,8 +44,10 @@ fun AppRoot(s: AppState) {
         if (!s.ready) {
             Loading(s)
         } else {
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
+            // while typing, the keyboard covers the tab bar (no gap above the keyboard)
+            val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            Column(Modifier.fillMaxSize().imePadding()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (s.tab) {
                         0 -> BrowseScreen(s)
                         1 -> StudyScreen(s)
@@ -50,10 +56,9 @@ fun AppRoot(s: AppState) {
                         else -> SettingsScreen(s)
                     }
                 }
-                BottomTabs(s)
+                if (!typing) BottomTabs(s)
             }
             if (s.listSettings) Overlay { ListSettingsScreen(s) }
-            if (s.srsSettings) Overlay { SrsSettingsScreen(s) }
             if (s.audioScreen) Overlay { AudioScreen(s) }
             s.session?.let { sess -> Overlay(bg = ChartBg) { SessionScreen(s, sess) } }
             s.article?.let { a -> Overlay(bg = SheetBg) { ArticleScreen(s, a) } }
@@ -100,12 +105,10 @@ private fun Loading(s: AppState) {
     Box(Modifier.fillMaxSize().background(Color(0xFF2F3E62)), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                "STICKY".forEachIndexed { i, ch -> LogoTile(ch, (i).coerceAtMost(4)) }
+                "FUSEN".forEachIndexed { i, ch -> LogoTile(ch, i) }
             }
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                "CARDS".forEachIndexed { i, ch -> LogoTile(ch, i.coerceAtMost(4)) }
-            }
+            Spacer(Modifier.height(10.dp))
+            Text("付箋で覚える日本語", color = Color(0xCCFFFFFF), fontSize = 15.sp)
             Spacer(Modifier.height(36.dp))
             val err = s.error
             if (err != null) {
@@ -152,14 +155,22 @@ private fun BottomTabs(s: AppState) {
                     Box {
                         GlyphIcon(g, color, Modifier.size(30.dp))
                         if (i == 0 && s.settings.listBadge && d != null && d.cards.isNotEmpty()) {
-                            Text(
-                                d.cards.size.toString(), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .offset(x = 18.dp, y = (-4).dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(Color(0xFFE53935))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                            )
+                            // a round badge: the circle grows a little and the digits shrink for big numbers
+                            val n = d.cards.size.toString()
+                            val dia = when (n.length) { 1, 2 -> 20.dp; 3 -> 24.dp; else -> 28.dp }
+                            Box(
+                                Modifier
+                                    .offset(x = 18.dp, y = (-5).dp)
+                                    .size(dia)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFE53935)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    n, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1,
+                                    fontSize = when (n.length) { 1, 2 -> 11.sp; 3 -> 10.sp; else -> 9.sp },
+                                )
+                            }
                         }
                     }
                     Text(label, color = color, fontSize = 11.sp)

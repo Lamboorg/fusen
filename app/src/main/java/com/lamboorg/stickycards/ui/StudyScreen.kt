@@ -85,7 +85,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 val STYLES = listOf("Q = 見る", "Q = 書く", "Q = 英語", "Q = 読み", "2タップ", "Q = 音声")
 val STYLE_HELP = listOf(
@@ -151,8 +150,8 @@ fun StudyScreen(s: AppState) {
                 verticalArrangement = Arrangement.Center,
             ) {
                 val todayText = if (!sticky) {
-                    val due = remember(rev, d) { Scheduler.dueCount(d, now) }
-                    val fresh = remember(rev, d) { Scheduler.newCount(d).coerceAtMost(s.settings.newPerSession) }
+                    val due = remember(rev, d) { Scheduler.dueCount(d, now, s.settings.srs()) }
+                    val fresh = remember(rev, d) { Scheduler.newCount(d).coerceAtMost(Scheduler.newLeftToday(d, s.settings.srs(), now)) }
                     "復習 $due ・ 新規 $fresh"
                 } else {
                     val left = remember(rev, d) { Scheduler.leftToday(d, now) }
@@ -243,20 +242,24 @@ private fun GoalCalendar(d: Deck, now: Long, modifier: Modifier, onClick: () -> 
     }
 }
 
+/** A stack shows one sheet per sticky, up to this many (then it's full). */
+private const val STACK_CAP = 100
+
 /** The five stacks of stickies with the big 1 2 3 4 ★ behind them. */
 @Composable
 private fun Piles(counts: IntArray, modifier: Modifier, onTap: (Int) -> Unit) {
     val tm = rememberTextMeasurer()
-    val max = (counts.maxOrNull() ?: 0).coerceAtLeast(1)
     Canvas(
         modifier.pointerInput(Unit) {
             detectTapGestures { o -> onTap((o.x / (size.width / 5f)).toInt().coerceIn(0, 4)) }
         },
     ) {
         val colW = size.width / 5f
-        val sheetH = 4.dp.toPx()
         val bottom = size.height - 4.dp.toPx()
-        val maxSheets = ((size.height * 0.78f) / sheetH).toInt().coerceAtLeast(5)
+        // one sheet per sticky, up to a full stack of STACK_CAP; the sheets get thinner on short screens so it always fits
+        val room = (bottom - 22.dp.toPx()).coerceAtLeast(8f)
+        val sheetH = (room / STACK_CAP).coerceIn(1.5f.dp.toPx(), 4.dp.toPx())
+        val maxSheets = (room / sheetH).toInt().coerceIn(1, STACK_CAP)
         for (i in 0..4) {
             val cx = colW * (i + 0.5f)
             val r = colW * 0.38f
@@ -279,13 +282,13 @@ private fun Piles(counts: IntArray, modifier: Modifier, onTap: (Int) -> Unit) {
                 drawPath(p, Color(0xFF3E78B8))
                 continue
             }
-            val sheets = ((n.toFloat() / max) * maxSheets).roundToInt().coerceIn(1, maxSheets)
+            val sheets = n.coerceIn(1, maxSheets)
             val x0 = cx - colW * 0.40f
             val w = colW * 0.80f
             for (k in 0 until sheets) {
                 val y = bottom - (k + 1) * sheetH
                 drawRect(Color.White, Offset(x0, y), Size(w, sheetH))
-                drawLine(Color(0xFF9A9A9A), Offset(x0, y + sheetH), Offset(x0 + w, y + sheetH), 1f)
+                drawLine(Color(0xFF9A9A9A), Offset(x0, y + sheetH), Offset(x0 + w, y + sheetH), if (sheetH > 2.5f.dp.toPx()) 1.5f else 1f)
             }
             // the top sticky, seen in perspective, with its colour band
             val top = bottom - sheets * sheetH

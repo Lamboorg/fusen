@@ -6,6 +6,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import kotlin.math.roundToInt
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,8 +61,8 @@ private val InfoAccent = Color(0xFFD4A04E)
 const val MODES_HELP = "【Stickyモード】StickyStudyのやり方。ゴール（全部★）に向かってデックを前から順に進めます。" +
     "ミスした赤いStickyが先に出て、良くなるまで何度でも繰り返します。赤が多すぎる間は新しいStickyを入れません。" +
     "勉強タブのカレンダーでゴールの日を決めると、毎日あと何問正解すればいいかが出ます。\n\n" +
-    "【SRSモード】普通の間隔反復。正解するたびに色が進み、色ごとの待ち時間（標準 1・3・9・30日）が過ぎたら復習に戻ってきます。" +
-    "1回の勉強で、期限が来たStickyと新しい赤を数枚だけ出します。終わりはなく、ずっと復習し続けます。\n\n" +
+    "【SRSモード】普通の間隔反復。正解するたびに色が進み、色ごとの待ち時間（標準 オレンジ5分・黄色3日・黄緑9日・緑30日）が過ぎたら復習に戻ってきます。" +
+    "1回の勉強で、期限が来たStickyと新しい赤（1日の上限まで）を出します。緑でもう一度正解するとマスターです。\n\n" +
     "どちらも：✓ わかる（右スワイプ）で1色進む、★ 余裕で一気に★、✗ わからない（左スワイプ）で赤に戻ります（パス=-1なら1色だけ戻る）。" +
     "漢字とかなは手で書いて、最後の画のあと見本と並べて比べます。言葉は見て思い出せたかどうかです。"
 
@@ -89,7 +99,7 @@ fun SettingsScreen(s: AppState) {
                 s.reloadDeck()
                 s.toast("${n}個のデックを読み込みました")
             } catch (e: Exception) {
-                s.toast("読み込めませんでした（Sticky Cardsのバックアップではない？）")
+                s.toast("読み込めませんでした（Fusenのバックアップではない？）")
             }
         }
     }
@@ -138,6 +148,7 @@ fun SettingsScreen(s: AppState) {
             back()
         }
         "import" -> return ImportPage(s, d, back)
+        "srs" -> return SrsPage(s, back)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -182,7 +193,9 @@ fun SettingsScreen(s: AppState) {
             SwitchRow("概要", st.summary, StudyAccent, "終わったら結果を表示") { st.summary = it }
             SwitchRow("書き方を直す", st.correctStrokes, StudyAccent, "間違った画を受け付けない（オフ: 自由に書いて見本と比べる）") { st.correctStrokes = it }
             SwitchRow("細かい「関連」を隠す", st.hideMinorRelated, StudyAccent, "よく使う言葉だけ表示") { st.hideMinorRelated = it }
-            NavRow("SRS", null, StudyAccent) { s.srsSettings = true }
+            NavRow("SRS", "赤 ${st.newPerSession}枚/日", StudyAccent) { page = "srs" }
+            SwitchRow("不正解のStickyを先に", st.mostIncorrectFirst, StudyAccent, "間違えたStickyから出す（間違いが多い順）") { st.mostIncorrectFirst = it }
+            SwitchRow("ランダムな順番", st.shuffle, StudyAccent, "オフ: デックの順番通りに出す（本と一緒に勉強する時に）") { st.shuffle = it }
 
             SectionHeader("音声")
             val voice = s.app.voice
@@ -199,7 +212,7 @@ fun SettingsScreen(s: AppState) {
             }
             SwitchRow("'Saved'に保存する", st.saveToSaved, OtherAccent, "オフ: 保存のたびにデックを選ぶ") { st.saveToSaved = it }
             NavRow("手書きの時の正確さ", listOf("低い", "普通", "高い")[st.writeAccuracy.coerceIn(0, 2)], OtherAccent) { page = "accuracy" }
-            NavRow("バックアップを書き出す", null, OtherAccent) { exportLauncher.launch("sticky-cards-backup.json") }
+            NavRow("バックアップを書き出す", null, OtherAccent) { exportLauncher.launch("fusen-backup.json") }
             NavRow("バックアップを読み込む", null, OtherAccent) { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
             NavRow("ダークモード", listOf("切", "入", "自動")[st.darkMode.coerceIn(0, 2)], OtherAccent) { page = "dark" }
 
@@ -213,7 +226,7 @@ fun SettingsScreen(s: AppState) {
             }
             NavRow("データの出典", accent = InfoAccent) { page = "about" }
             Text(
-                "Sticky Cards v${BuildConfig.VERSION_NAME}", color = LocalPal.current.sub, fontSize = 14.sp, textAlign = TextAlign.Center,
+                "Fusen v${BuildConfig.VERSION_NAME}", color = LocalPal.current.sub, fontSize = 14.sp, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().background(LocalPal.current.bg).padding(16.dp),
             )
             Spacer(Modifier.height(30.dp))
@@ -335,35 +348,91 @@ private fun ImportPage(s: AppState, d: Deck, onBack: () -> Unit) {
     }
 }
 
+/**
+ * SRS: one coloured bar per colour, with a sticky of that colour showing the value.
+ * Red = new stickies a day, orange = minutes, yellow / light green / green = days, then mastered.
+ */
 @Composable
-fun SrsSettingsScreen(s: AppState) {
-    BackHandler { s.srsSettings = false }
+private fun SrsPage(s: AppState, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
     val st = s.settings
     val pal = LocalPal.current
-    Column(Modifier.fillMaxSize()) {
-        TopBar(left = { BackButton("設定", { s.srsSettings = false }) }, center = { TitleText("SRS") })
+    Column(Modifier.fillMaxSize().background(pal.bg)) {
+        TopBar(left = { BackButton("設定", onBack) }, center = { TitleText("SRS") })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Text(MODES_HELP, color = pal.text, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().background(pal.row).padding(16.dp))
-            SectionHeader("待ち時間（SRSモード：この色になってから次の復習まで）")
-            SliderRow("2 オレンジ", st.int1, 1..14, { "${it}日" }, levelColor(1)) { st.int1 = it }
-            SliderRow("3 黄色", st.int2, 1..30, { "${it}日" }, levelColor(2)) { st.int2 = it }
-            SliderRow("4 黄緑", st.int3, 1..60, { "${it}日" }, levelColor(3)) { st.int3 = it }
-            SliderRow("★ 緑", st.int4, 1..180, { "${it}日" }, levelColor(4)) { st.int4 = it }
+            SectionHeader("1日に覚える新しいSticky")
+            SrsBar(0, "赤", "新しい赤（1日の上限）", st.newPerSession.coerceIn(1, 50), 1..50, "枚") { st.newPerSession = it }
+            SectionHeader("待ち時間（正解してから次に出るまで）")
+            SrsBar(1, "オレンジ", "同じ日にもう一度", st.orangeMinutes.coerceIn(5, 60), 5..60, "分") { st.orangeMinutes = it }
+            SrsBar(2, "黄色", "黄色になってから", st.int2.coerceIn(1, 30), 1..30, "日") { st.int2 = it }
+            SrsBar(3, "黄緑", "黄緑になってから", st.int3.coerceIn(2, 30), 2..30, "日") { st.int3 = it }
+            SrsBar(4, "緑", "緑になってから", st.int4.coerceIn(4, 30), 4..30, "日") { st.int4 = it }
             Text(
-                "赤から★の次の復習まで: 合計 ${st.int1 + st.int2 + st.int3 + st.int4}日",
-                color = pal.sub, fontSize = 13.sp, modifier = Modifier.padding(16.dp),
+                "緑でもう一度正解するとマスター。マスターしたStickyはもう出ません（下の設定をオンにしない限り）。",
+                color = pal.sub, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
             )
-            SectionHeader("赤（新しいSticky）")
-            SliderRow("1回に入れる新しい赤", st.newPerSession, 1..50, { "${it}枚" }, levelColor(0)) { st.newPerSession = it }
-            SwitchRow("不正解の多いものを先に", st.mostIncorrectFirst) { st.mostIncorrectFirst = it }
-            SectionHeader("Stickyモード")
-            SliderRow("★をもう一度出す", st.recycleGreenDays, 0..90, { if (it == 0) "しない" else "${it}日後" }) { st.recycleGreenDays = it }
-            Spacer(Modifier.height(16.dp))
+            SectionHeader("マスター")
+            SwitchRow("マスターしたStickyをもう一度出す", st.recycleOn, levelColor(4), "緑のまま、決めた日数のあとでまた出ます") { st.recycleOn = it }
+            SrsBar(
+                4, "マスター", "何日後にまた出す", st.recycleDays.coerceIn(10, 200), 10..200, "日",
+                enabled = st.recycleOn,
+            ) { st.recycleDays = it }
+            SectionHeader(" ")
             NavRow("標準に戻す", titleColor = Color(0xFFE53935)) {
-                st.int1 = 1; st.int2 = 3; st.int3 = 9; st.int4 = 30
-                st.newPerSession = 10; st.recycleGreenDays = 0; st.mostIncorrectFirst = true
+                st.newPerSession = 10; st.orangeMinutes = 5; st.int2 = 3; st.int3 = 9; st.int4 = 30
+                st.recycleOn = false; st.recycleDays = 100
             }
             Spacer(Modifier.height(40.dp))
         }
     }
+}
+
+/** A bar in the sticky's colour; next to it the sticky itself with the value written on it. */
+@Composable
+private fun SrsBar(
+    level: Int,
+    name: String,
+    sub: String,
+    value: Int,
+    range: IntRange,
+    unit: String,
+    enabled: Boolean = true,
+    onChange: (Int) -> Unit,
+) {
+    val pal = LocalPal.current
+    val color = if (enabled) levelColor(level) else Color(0xFF9E9E9E)
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min).background(pal.row),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(6.dp).fillMaxHeight().background(color))
+        Column(Modifier.weight(1f).padding(start = 14.dp, top = 10.dp, bottom = 6.dp)) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(name, fontSize = 17.sp, color = pal.text, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(8.dp))
+                Text(sub, fontSize = 13.sp, color = pal.sub, maxLines = 1)
+            }
+            Slider(
+                value = value.toFloat(),
+                onValueChange = { onChange(it.roundToInt().coerceIn(range.first, range.last)) },
+                valueRange = range.first.toFloat()..range.last.toFloat(),
+                steps = 0,
+                enabled = enabled,
+                colors = SliderDefaults.colors(
+                    thumbColor = color, activeTrackColor = color, inactiveTrackColor = color.copy(alpha = 0.28f),
+                    disabledThumbColor = color, disabledActiveTrackColor = color.copy(alpha = 0.5f),
+                    disabledInactiveTrackColor = color.copy(alpha = 0.2f),
+                ),
+                modifier = Modifier.described("$name ${value}$unit"),
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        StickyNote(level, Modifier.padding(end = 14.dp, top = 8.dp, bottom = 8.dp).size(66.dp, 72.dp), grey = !enabled, bandHeight = 13.dp) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(if (enabled) "$value" else "切", color = Color(0xFF2E2E2E), fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(if (enabled) unit else "", color = Color(0xFF666666), fontSize = 12.sp, maxLines = 1)
+            }
+        }
+    }
+    Box(Modifier.fillMaxWidth().background(pal.row).padding(start = 20.dp).height(1.dp).background(pal.line))
 }

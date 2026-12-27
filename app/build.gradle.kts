@@ -19,7 +19,7 @@ android {
         targetSdk = 35
         versionCode = versionCodeProp
         versionName = versionNameProp
-        buildConfigField("String", "GITHUB_REPO", "\"Lamboorg/sticky-cards\"")
+        buildConfigField("String", "GITHUB_REPO", "\"Lamboorg/fusen\"")
     }
 
     signingConfigs {

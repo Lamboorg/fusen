@@ -158,6 +158,53 @@ class LogicTest {
         assertEquals("カタカナ", Kana.toKatakana("かたかな"))
     }
 
+    @Test fun srsTimesAndMastered() {
+        val cfg = SrsConfig(orangeMinutes = 5, intervals = listOf(0, 0, 3, 9, 30))
+        val st = CardState(seen = true)
+        val now = 10 * DAY_MS
+        Scheduler.answer(st, Answer.RIGHT, now, cfg, 20)
+        assertEquals(1, st.level)
+        assertEquals(now + 5 * 60_000L, st.due)                    // orange: 5 minutes
+        Scheduler.answer(st, Answer.RIGHT, now, cfg, 20)
+        assertEquals(now + 3 * DAY_MS, st.due)                     // yellow: 3 days
+        Scheduler.answer(st, Answer.RIGHT, now, cfg, 20)
+        Scheduler.answer(st, Answer.RIGHT, now, cfg, 20)
+        assertEquals(4, st.level)
+        assertFalse(st.mastered)
+        Scheduler.answer(st, Answer.RIGHT, now, cfg, 20)           // green right again = mastered
+        assertTrue(st.mastered)
+        assertEquals(4, st.level)
+        assertFalse(Scheduler.isDue(st, now + 1000 * DAY_MS, cfg))  // never again...
+        val back = cfg.copy(recycleGreenDays = 100)
+        assertFalse(Scheduler.isDue(st, now + 99 * DAY_MS, back))
+        assertTrue(Scheduler.isDue(st, now + 100 * DAY_MS, back))   // ...unless they're set to come back, still green
+        Scheduler.answer(st, Answer.WRONG, now, cfg, 20)
+        assertFalse(st.mastered)
+        assertEquals(0, st.level)
+    }
+
+    @Test fun srsNewPerDayAndOrder() {
+        val d = deck(30)
+        val now = 50 * DAY_MS
+        val cfg = SrsConfig(newPerSession = 4, shuffle = false)
+        // no shuffling: deck order, like a book
+        assertEquals(d.cards.take(4), Scheduler.queue(d, StudyMode.SRS, cfg, now, Random(1)))
+        val s = StudySession(d, StudyMode.SRS, cfg, Random(1), now)
+        while (true) {
+            s.next(now) ?: break
+            s.answer(Answer.RIGHT, now)
+        }
+        // the daily limit is used up: no more new ones today, 4 more tomorrow
+        assertEquals(0, Scheduler.queue(d, StudyMode.SRS, cfg, now + 1000, Random(1)).count { d.peek(it)?.seen != true })
+        assertEquals(4, Scheduler.queue(d, StudyMode.SRS, cfg, now + DAY_MS, Random(1)).count { d.peek(it)?.seen != true })
+        // the oranges come back in the same session once their 5 minutes are up
+        val later = StudySession(d, StudyMode.SRS, cfg, Random(1), now + 6 * 60_000L)
+        assertNotNull(later.next(now + 6 * 60_000L))
+        // wrong ones first
+        d.state(d.cards[20]).apply { seen = true; wrong = 3; level = 0; due = 0 }
+        assertEquals(d.cards[20], Scheduler.queue(d, StudyMode.SRS, cfg, now + DAY_MS, Random(1)).first())
+    }
+
     @Test fun svgPathAndMatching() {
         // 確 stroke 1 from KanjiVG
         val d = "M15.13,31.01c1.23,0.26,2.89,0.36,4.12,0.3C25,31,32.38,29.75,39.03,28.72c1.39-0.21,2.98-0.22,4.35-0.05"

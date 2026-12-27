@@ -6,6 +6,7 @@ import androidx.compose.ui.test.SemanticsNodeInteractionCollection
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.hasSetTextAction
@@ -192,6 +193,16 @@ class UiSmokeTest {
         rule.onNode(hasSetTextAction()).performTextInput("kakuho")
         waitFor("確保")
         tap("確保")
+        waitFor("例文")
+        // a sentence opens its own page with the words in it (not the translator)
+        rule.onAllNodesWithTag("example").onFirst().performScrollTo().performClick()
+        idle()
+        waitFor("含まれる言葉")
+        back()
+        // 保存 opens a page with the decks (not a pop-up)
+        tap("保存")
+        waitFor("どのデックに保存する？")
+        tap("Saved")
         waitFor("例文")
         back()
 

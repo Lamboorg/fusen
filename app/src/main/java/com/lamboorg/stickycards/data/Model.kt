@@ -37,11 +37,13 @@ class CardState(
     var flagged: Boolean = false,
     var seen: Boolean = false,
     var greenAt: Long = 0L,
+    /** SRS: green and answered right again. Not asked any more (unless mastered stickies are set to come back). */
+    var mastered: Boolean = false,
 ) {
     fun isDefault() = level == 0 && streak == 0 && right == 0 && wrong == 0 && !flagged && !seen && lastAsked == 0L
 
     fun resetColour() {
-        level = 0; streak = 0; due = 0L; greenAt = 0L; seen = false
+        level = 0; streak = 0; due = 0L; greenAt = 0L; seen = false; mastered = false
     }
 
     fun resetStats() {
@@ -50,7 +52,7 @@ class CardState(
 
     fun copyFrom(o: CardState) {
         level = o.level; streak = o.streak; right = o.right; wrong = o.wrong; lastAsked = o.lastAsked
-        due = o.due; flagged = o.flagged; seen = o.seen; greenAt = o.greenAt
+        due = o.due; flagged = o.flagged; seen = o.seen; greenAt = o.greenAt; mastered = o.mastered
     }
 }
 
@@ -106,6 +108,18 @@ class Deck(val id: String, var name: String, val builtin: String?) {
     }
 
     fun correctToday(now: Long): Int = if (localDay(now) == todayDay) todayCorrect else 0
+
+    /** SRS: new stickies started today (the daily limit of the red slider). */
+    var newDay = 0L
+    var newToday = 0
+
+    fun recordNew(now: Long) {
+        val d = localDay(now)
+        if (d != newDay) { newDay = d; newToday = 0 }
+        newToday++
+    }
+
+    fun newStartedToday(now: Long): Int = if (localDay(now) == newDay) newToday else 0
 }
 
 const val DAY_MS = 86_400_000L

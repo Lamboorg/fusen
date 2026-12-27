@@ -190,6 +190,8 @@ class DeckStore(private val ctx: Context, private val dict: () -> DictDb?) {
         o.put("goal", deck.goalDate)
         o.put("todayDay", deck.todayDay)
         o.put("todayCorrect", deck.todayCorrect)
+        o.put("newDay", deck.newDay)
+        o.put("newToday", deck.newToday)
         val b = deck.browse
         o.put("browse", JSONArray(listOf(b.sort, b.filter, if (b.numbers) 1 else 0, b.content, if (b.tile) 1 else 0, b.zoom, if (b.autoWidth) 1 else 0)))
         if (deck.cardsEdited || !isAsset(deck.id)) {
@@ -203,7 +205,7 @@ class DeckStore(private val ctx: Context, private val dict: () -> DictDb?) {
         for ((k, s) in deck.states) {
             if (s.isDefault()) continue
             st.put(k, JSONArray().put(s.level).put(s.streak).put(s.right).put(s.wrong).put(s.lastAsked).put(s.due)
-                .put(if (s.flagged) 1 else 0).put(if (s.seen) 1 else 0).put(s.greenAt))
+                .put(if (s.flagged) 1 else 0).put(if (s.seen) 1 else 0).put(s.greenAt).put(if (s.mastered) 1 else 0))
         }
         o.put("states", st)
         val h = JSONArray()
@@ -226,6 +228,8 @@ class DeckStore(private val ctx: Context, private val dict: () -> DictDb?) {
         deck.goalDate = o.optLong("goal")
         deck.todayDay = o.optLong("todayDay")
         deck.todayCorrect = o.optInt("todayCorrect")
+        deck.newDay = o.optLong("newDay")
+        deck.newToday = o.optInt("newToday")
         o.optJSONArray("browse")?.let { a ->
             deck.browse = BrowseOpts(
                 sort = a.optInt(0), filter = a.optInt(1, -1), numbers = a.optInt(2, 1) == 1, content = a.optInt(3),
@@ -252,7 +256,7 @@ class DeckStore(private val ctx: Context, private val dict: () -> DictDb?) {
                 deck.states[k] = CardState(
                     level = a.optInt(0).coerceIn(0, 4), streak = a.optInt(1), right = a.optInt(2), wrong = a.optInt(3),
                     lastAsked = a.optLong(4), due = a.optLong(5), flagged = a.optInt(6) == 1, seen = a.optInt(7) == 1,
-                    greenAt = a.optLong(8),
+                    greenAt = a.optLong(8), mastered = a.optInt(9) == 1,
                 )
             }
         }
@@ -337,7 +341,7 @@ class DeckStore(private val ctx: Context, private val dict: () -> DictDb?) {
     fun exportAll(): String {
         val o = JSONObject()
         synchronized(lock) {
-            o.put("app", "sticky-cards")
+            o.put("app", "fusen")
             o.put("version", 1)
             o.put("index", readIndex())
             val files = JSONObject()
@@ -351,7 +355,7 @@ class DeckStore(private val ctx: Context, private val dict: () -> DictDb?) {
 
     fun importAll(text: String): Int {
         val o = JSONObject(text)
-        require(o.optString("app") == "sticky-cards") { "not a Sticky Cards backup" }
+        require(o.optString("app") in setOf("fusen", "sticky-cards")) { "not a Fusen backup" }
         val files = o.getJSONObject("decks")
         var n = 0
         synchronized(lock) {

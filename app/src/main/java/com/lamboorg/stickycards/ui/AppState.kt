@@ -32,6 +32,9 @@ sealed class Detail {
     class Cards(val cards: List<Card>, val start: Int) : Detail()
     class KanjiChar(val c: String) : Detail()
     class Word(val entry: Entry) : Detail()
+
+    /** An example sentence: its words, translation and audio. */
+    class Sentence(val ja: String, val en: String) : Detail()
 }
 
 class AppState(val app: StickyApp, private val scope: CoroutineScope) {
@@ -53,7 +56,6 @@ class AppState(val app: StickyApp, private val scope: CoroutineScope) {
 
     var library by mutableStateOf(false)
     var listSettings by mutableStateOf(false)
-    var srsSettings by mutableStateOf(false)
     var goalOpen by mutableStateOf(false)
     var session by mutableStateOf<StudySession?>(null)
     var article by mutableStateOf<NewsItem?>(null)
@@ -184,6 +186,36 @@ class AppState(val app: StickyApp, private val scope: CoroutineScope) {
         clips.firstOrNull()?.let { offerPack(it) }
         // TTS gets the kana, never the kanji, so it can't pick a wrong reading
         tts(reading.ifEmpty { e?.reading ?: word }, times)
+    }
+
+    /** An example sentence: its VOICEVOX clip (downloaded on first play, a few KB), else the phone's TTS. */
+    fun speakSentence(ja: String) {
+        scope.launch {
+            val r = app.voice.sentenceAudio(ja)
+            val f = r.file
+            if (f != null) {
+                app.voice.play(f, 1)
+                return@launch
+            }
+            if (settings.ttsFallback && app.speaker.speak(ja, 1)) return@launch
+            toast(if (r.offline) "音声をダウンロードできませんでした（オフライン？）" else "この文の音声はまだありません")
+        }
+    }
+
+    /** Saves several stickies at once (all the words of a sentence). */
+    fun saveCardsTo(id: String, cards: List<Card>) {
+        if (cards.isEmpty()) return
+        val d = deck
+        if (d != null && d.id == id) {
+            val n = cards.count { addCardToCurrent(it) }
+            toast(if (n > 0) "「${d.name}」に${n}語を保存しました" else "もう入っています")
+            return
+        }
+        scope.launch {
+            val n = withContext(Dispatchers.IO) { store.addAll(id, cards) }
+            val name = store.builtin(id)?.name ?: "デック"
+            toast(if (n > 0) "「$name」に${n}語を保存しました" else "もう入っています")
+        }
     }
 
     private fun playClip(clip: VoiceClip?, times: Int): Boolean {

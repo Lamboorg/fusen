@@ -21,6 +21,10 @@ class StickyApp : Application() {
     var dict: DictDb? = null
         private set
 
+    /** The running UI state (tests use it to set up screens). */
+    @Volatile
+    var ui: com.lamboorg.stickycards.ui.AppState? = null
+
     /** Saves the open deck right away (called when the app goes to the background). */
     var flush: (() -> Unit)? = null
 

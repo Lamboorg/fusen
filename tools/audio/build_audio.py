@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the Sticky Cards voice packs (published on the `audio` branch by .github/workflows/audio.yml).
+"""Builds the Fusen voice packs (published on the `audio` branch by .github/workflows/audio.yml).
 
 For every word in the JLPT vocabulary decks it picks real recordings first:
   s  standard-accent recording   (Kanji alive, CC BY 4.0; WaniKani/Tofugu male Tokyo voice, CC BY-SA 4.0)
@@ -87,9 +87,9 @@ FILTER = ('silenceremove=start_periods=1:start_silence=0.08:start_threshold=-50d
           'loudnorm=I=-18:TP=-1.5:LRA=11')
 
 
-def transcode(src, dst):
+def transcode(src, dst, bitrate='24k', application='audio'):
     r = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', src, '-af', FILTER, '-ac', '1', '-ar', '24000',
-                        '-c:a', 'libopus', '-b:a', '24k', '-application', 'audio', dst], capture_output=True)
+                        '-c:a', 'libopus', '-b:a', bitrate, '-application', application, dst], capture_output=True)
     return r.returncode == 0 and os.path.exists(dst) and os.path.getsize(dst) > 200
 
 
@@ -424,7 +424,7 @@ def main():
     with open(os.path.join(a.out, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump(manifest, f, ensure_ascii=False, indent=1)
     with open(os.path.join(a.out, 'README.md'), 'w', encoding='utf-8') as f:
-        f.write('# Sticky Cards voice packs\n\nBuilt by `tools/audio/build_audio.py`; downloaded by the app (設定 → 音声パック).\n\n'
+        f.write('# Fusen voice packs\n\nBuilt by `tools/audio/build_audio.py` and `build_sentences.py`; downloaded by the app (設定 → 音声パック).\n\n'
                 '- Kanji alive example audio: CC BY 4.0, https://kanjialive.com\n'
                 '- WaniKani / Tofugu vocabulary pronunciation audio: CC BY-SA 4.0, https://www.wanikani.com https://www.tofugu.com\n'
                 f'- Synthesised clips: {manifest["voice"]} (https://voicevox.hiroshiba.jp)\n\n'

@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Audio for the example sentences (Tanaka corpus) in the app's dictionary, made with VOICEVOX.
+
+Readings are checked by three independent analysers: VOICEVOX's own (OpenJTalk, the kana of its /audio_query),
+UniDic (MeCab via fugashi) and Sudachi. A clip is kept as VOICEVOX reads it when it agrees with UniDic or Sudachi.
+When VOICEVOX disagrees with both and those two agree, the kanji words are spelled out in kana as they read them
+and it's synthesised again (and checked again). When nobody agrees, the sentence gets no clip, so the app never
+plays a reading that might be wrong. Sentences with numbers or Latin letters are left to VOICEVOX.
+
+The app finds a clip by its id, sha1(SENTENCE_VERSION + TAB + sentence)[:14] (data/Voice.kt sentenceId()), at
+s/<first 2 chars of id>/<id>.ogg on the audio branch (fetched one at a time when tapped), and in the s1, s2, ...
+zip packs (for downloading all of them).
+
+usage:
+  build_sentences.py --app <repo> --engine http://127.0.0.1:50021 --render <dir> --shard i/N [--prev <old audio branch>]
+  build_sentences.py --app <repo> --merge <dir,dir,...> --out <out dir with the word packs' manifest.json>
+"""
+import argparse
+import gzip
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from build_audio import Voicevox, hira, kata, pron, transcode  # noqa: E402
+
+SENTENCE_VERSION = 'S1'
+PART_BYTES = 90 * 1024 * 1024   # GitHub serves files up to 100 MB
+
+JP = re.compile(r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff々〆ヶ]')
+KANJI = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff々〆ヶ]')
+NUM_LATIN = re.compile(r'[0-9０-９A-Za-zＡ-Ｚａ-ｚ]')
+
+
+def sid(ja):
+    return hashlib.sha1(f'{SENTENCE_VERSION}\t{ja}'.encode()).hexdigest()[:14]
+
+
+_tagger = None
+_sudachi = None
+
+
+def tagger():
+    """MeCab with full UniDic when installed (CI), else unidic-lite."""
+    global _tagger
+    if _tagger is None:
+        from fugashi import Tagger
+        try:
+            import unidic
+            _tagger = Tagger('-d "' + unidic.DICDIR + '"')
+        except Exception:
+            _tagger = Tagger()
+    return _tagger
+
+
+def sudachi():
+    """Sudachi (full dictionary) as a second, independent opinion; None if it isn't installed."""
+    global _sudachi
+    if _sudachi is None:
+        try:
+            from sudachipy import Dictionary, SplitMode
+            t = Dictionary(dict='full').create(mode=SplitMode.C)
+            _sudachi = (t,)
+        except Exception as e:
+            print('sudachi not available:', e, flush=True)
+            _sudachi = (None,)
+    return _sudachi[0]
+
+
+def spron(s):
+    """Pronunciation key (the same one the word packs use): spellings that sound the same compare equal."""
+    return pron(s)
+
+
+def feat(w, name):
+    v = getattr(w.feature, name, None)
+    return None if v in (None, '*', '') else v
+
+
+def unidic(text):
+    """[(surface, kana, pron)] from UniDic, or None when it can't read some word."""
+    out = []
+    for w in tagger()(text):
+        surf = w.surface
+        if not JP.search(surf):
+            out.append((surf, '', ''))   # punctuation
+            continue
+        kana, pr = feat(w, 'kana'), feat(w, 'pron')
+        if not kana or not pr:
+            if KANJI.search(surf):
+                return None
+            kana = pr = kata(surf)
+        out.append((surf, kana, pr))
+    return out
+
+
+PARTICLE_SOUND = {'は': 'ワ', 'へ': 'エ', 'を': 'オ'}
+
+
+def sudachi_reading(text):
+    """Sudachi's pronunciation of the sentence, or None."""
+    t = sudachi()
+    if t is None:
+        return None
+    out = []
+    for m in t.tokenize(text):
+        surf = m.surface()
+        if not JP.search(surf):
+            continue
+        r = m.reading_form()
+        if not r or (KANJI.search(surf) and not JP.search(r)):
+            return None
+        if m.part_of_speech()[0] == '助詞' and surf in PARTICLE_SOUND:
+            r = PARTICLE_SOUND[surf]
+        out.append(r)
+    return spron(''.join(out))
+
+
+def variants(toks):
+    """The sentence with its kanji words spelled out: in katakana, then in hiragana."""
+    k = ''.join(kana if KANJI.search(surf) else surf for surf, kana, _ in toks)
+    h = ''.join(hira(kana) if KANJI.search(surf) else surf for surf, kana, _ in toks)
+    return [k, h]
+
+
+class Sentences(Voicevox):
+    def query(self, text):
+        q = super().query(text)
+        q['speedScale'] = 0.95
+        q['prePhonemeLength'] = 0.1
+        q['postPhonemeLength'] = 0.15
+        return q
+
+    def sentence(self, ja, dst_wav):
+        """
+        Returns (how, detail). how: 'text' (VOICEVOX's reading agrees with UniDic or Sudachi), 'kana' (VOICEVOX
+        disagreed with both, which agree with each other: their reading was spelled out in kana), 'unchecked'
+        (numbers / Latin letters), or None (no clip: nobody agrees, so the reading can't be guaranteed).
+        """
+        if NUM_LATIN.search(ja):
+            self.synth(self.query(ja), dst_wav)
+            return 'unchecked', ''
+        toks = unidic(ja)
+        ud = spron(''.join(p for _, _, p in toks)) if toks is not None else None
+        sd = sudachi_reading(ja)
+        q = self.query(ja)
+        vv = spron(q.get('kana', ''))
+        if vv and (vv == ud or vv == sd):
+            self.synth(q, dst_wav)
+            return 'text', ''
+        detail = f'voicevox {vv} / unidic {ud} / sudachi {sd}'
+        if toks is None or ud != sd:
+            return None, detail
+        for t in variants(toks):
+            q = self.query(t)
+            if spron(q.get('kana', '')) == ud:
+                self.synth(q, dst_wav)
+                return 'kana', detail
+        return None, detail
+
+
+def load_sentences(app):
+    work = tempfile.mkdtemp(prefix='fusen-s-')
+    dbpath = os.path.join(work, 'dict.db')
+    with gzip.open(os.path.join(app, 'app/src/main/assets/dict.db.gz')) as src, open(dbpath, 'wb') as dst:
+        shutil.copyfileobj(src, dst)
+    db = sqlite3.connect(dbpath)
+    rows = [r[0] for r in db.execute('select ja from example order by id')]
+    db.close()
+    shutil.rmtree(work, ignore_errors=True)
+    return rows
+
+
+def render(a):
+    sents = load_sentences(a.app)
+    si, sn = (int(x) for x in a.shard.split('/'))
+    mine = [(sid(ja), ja) for ja in sents if int(sid(ja), 16) % sn == si]
+    if a.limit:
+        mine = mine[:a.limit]
+    os.makedirs(a.render, exist_ok=True)
+    print(f'shard {si}/{sn}: {len(mine)} of {len(sents)} sentences', flush=True)
+    todo = []
+    reused = 0
+    for i, ja in mine:
+        old = os.path.join(a.prev, 's', i[:2], i + '.ogg') if a.prev else ''
+        if old and os.path.exists(old):
+            shutil.copy(old, os.path.join(a.render, i + '.ogg'))
+            reused += 1
+        else:
+            todo.append((i, ja))
+    print(f'reused {reused} from the published branch, {len(todo)} to render', flush=True)
+    vv = Sentences(a.engine)
+    tmp = tempfile.mkdtemp(prefix='fusen-wav-')
+    stats = {'text': 0, 'kana': 0, 'unchecked': 0, 'skipped': 0, 'error': 0}
+    notes = []
+    t0 = time.time()
+
+    def one(job):
+        i, ja = job
+        wav = os.path.join(tmp, i + '.wav')
+        try:
+            how, detail = vv.sentence(ja, wav)
+        except Exception as e:
+            return i, ja, 'error', str(e)
+        if how is None:
+            return i, ja, 'skipped', detail
+        ok = transcode(wav, os.path.join(a.render, i + '.ogg'), bitrate='16k', application='voip')
+        if os.path.exists(wav):
+            os.remove(wav)
+        return i, ja, how if ok else 'error', detail
+
+    done = 0
+    with ThreadPoolExecutor(2) as ex:
+        for i, ja, how, detail in ex.map(one, todo):
+            stats[how] += 1
+            if how in ('kana', 'skipped', 'error') and len(notes) < 400:
+                notes.append(f'{how}\t{ja}\t{detail}')
+            done += 1
+            if done % 100 == 0:
+                print(f'  {done}/{len(todo)} ({time.time() - t0:.0f}s) {stats}', flush=True)
+    print('stats', json.dumps(stats), flush=True)
+    for n in notes[:150]:
+        print('  ' + n, flush=True)
+    with open(os.path.join(a.render, f'stats-{si}.json'), 'w', encoding='utf-8') as f:
+        json.dump({'stats': stats, 'reused': reused, 'notes': notes}, f, ensure_ascii=False, indent=1)
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def merge(a):
+    sents = load_sentences(a.app)
+    ids = [sid(ja) for ja in sents]
+    files = {}
+    for d in [d for d in a.merge.split(',') if d]:
+        for fn in os.listdir(d):
+            if fn.endswith('.ogg'):
+                files.setdefault(fn[:-4], os.path.join(d, fn))
+    have = [i for i in ids if i in files]
+    print(f'sentences with a clip: {len(have)}/{len(ids)}', flush=True)
+    # one file per sentence, fetched when tapped
+    for i in have:
+        dst = os.path.join(a.out, 's', i[:2])
+        os.makedirs(dst, exist_ok=True)
+        shutil.copy(files[i], os.path.join(dst, i + '.ogg'))
+    # and the same in zip packs, to download everything for offline
+    parts, cur, size = [], [], 0
+    for i in have:
+        n = os.path.getsize(files[i])
+        if cur and size + n > PART_BYTES:
+            parts.append(cur)
+            cur, size = [], 0
+        cur.append(i)
+        size += n
+    if cur:
+        parts.append(cur)
+    mpath = os.path.join(a.out, 'manifest.json')
+    manifest = json.load(open(mpath, encoding='utf-8')) if os.path.exists(mpath) else {'version': int(time.time()), 'packs': []}
+    manifest['packs'] = [p for p in manifest.get('packs', []) if not re.match(r's\d', p['id'])]
+    for k, part in enumerate(parts, 1):
+        pid = f's{k}'
+        zpath = os.path.join(a.out, f'{pid}.zip')
+        with zipfile.ZipFile(zpath, 'w', zipfile.ZIP_STORED) as z:
+            for i in part:
+                z.write(files[i], i + '.ogg')
+        name = '例文の音声' + (f' {k}/{len(parts)}' if len(parts) > 1 else '')
+        manifest['packs'].append({'id': pid, 'name': name, 'file': f'{pid}.zip', 'bytes': os.path.getsize(zpath),
+                                  'files': len(part), 'words': len(part)})
+        print(f'pack {pid}: {len(part)} sentences, {os.path.getsize(zpath) / 1e6:.1f} MB', flush=True)
+    manifest['sentences'] = {'version': SENTENCE_VERSION, 'count': len(have)}
+    with open(mpath, 'w', encoding='utf-8') as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=1)
+    total = {}
+    for d in [d for d in a.merge.split(',') if d]:
+        for fn in os.listdir(d):
+            if fn.startswith('stats-') and fn.endswith('.json'):
+                for k, v in json.load(open(os.path.join(d, fn), encoding='utf-8'))['stats'].items():
+                    total[k] = total.get(k, 0) + v
+    print('rendered this run:', json.dumps(total), flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--app', required=True)
+    ap.add_argument('--engine')
+    ap.add_argument('--render')
+    ap.add_argument('--shard', default='0/1')
+    ap.add_argument('--prev', help='checkout of the published audio branch: reuse its clips')
+    ap.add_argument('--merge')
+    ap.add_argument('--out')
+    ap.add_argument('--limit', type=int, default=0)
+    a = ap.parse_args()
+    if a.render:
+        render(a)
+    elif a.merge and a.out:
+        merge(a)
+    else:
+        ap.error('--render or --merge/--out')
+
+
+if __name__ == '__main__':
+    main()

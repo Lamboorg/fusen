@@ -24,9 +24,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -41,6 +39,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,12 +47,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lamboorg.stickycards.data.Card
 import com.lamboorg.stickycards.data.CardKind
-import com.lamboorg.stickycards.data.DeckInfo
 import com.lamboorg.stickycards.data.DeckStore
 import com.lamboorg.stickycards.data.Entry
 import com.lamboorg.stickycards.data.Example
 import com.lamboorg.stickycards.data.Kana
 import com.lamboorg.stickycards.data.KanjiInfo
+import com.lamboorg.stickycards.data.Translator
+import com.lamboorg.stickycards.data.Token
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -61,23 +61,44 @@ private fun titleOf(d: Detail, page: Int = -1): String = when (d) {
     is Detail.Cards -> d.cards.getOrNull(if (page >= 0) page else d.start)?.q.orEmpty()
     is Detail.KanjiChar -> d.c
     is Detail.Word -> d.entry.word
+    is Detail.Sentence -> "例文"
 }
 
 @Composable
 fun DetailScreen(s: AppState, top: Detail, depth: Int) {
     BackHandler { if (s.details.isNotEmpty()) s.details.removeAt(s.details.lastIndex) }
-    var picker by remember { mutableStateOf<Card?>(null) }
+    var picker by remember { mutableStateOf<List<Card>?>(null) }
     val prev = if (depth >= 2) titleOf(s.details[depth - 2]) else ""
     key(top) {
         val pager = if (top is Detail.Cards) rememberPagerState(initialPage = top.start) { top.cards.size } else null
+        // a sentence's words, for its word list and for 保存
+        val tokens by produceState<List<Token>?>(null, top) {
+            value = if (top is Detail.Sentence) {
+                withContext(Dispatchers.Default) { s.dict?.let { Translator.tokenize(it, top.ja) }.orEmpty() }
+            } else {
+                emptyList()
+            }
+        }
+        val sentenceWords = remember(tokens) { tokens.orEmpty().filter { it.highlight }.map { it.entries.first() }.distinctBy { it.id } }
 
-        fun currentCard(): Card = when (top) {
-            is Detail.Cards -> top.cards[pager?.currentPage ?: top.start]
-            is Detail.KanjiChar -> s.store.makeKanjiCard(top.c)
-            is Detail.Word -> Card(CardKind.WORD, top.entry.word, top.entry.reading, top.entry.shortGloss())
+        fun currentCards(): List<Card> = when (top) {
+            is Detail.Cards -> listOf(top.cards[pager?.currentPage ?: top.start])
+            is Detail.KanjiChar -> listOf(s.store.makeKanjiCard(top.c))
+            is Detail.Word -> listOf(Card(CardKind.WORD, top.entry.word, top.entry.reading, top.entry.shortGloss()))
+            is Detail.Sentence -> sentenceWords.map { e -> Card(CardKind.WORD, e.word, e.reading, e.shortGloss()) }
         }
 
-        Column(Modifier.fillMaxSize().background(DetailBg)) {
+        val pick = picker
+        if (pick != null) {
+            // where to save: a page with the decks, not a pop-up
+            DeckListPage(
+                s, "保存先", titleOf(top, pager?.currentPage ?: -1).ifEmpty { "戻る" }, "どのデックに保存する？", exclude = null,
+                onBack = { picker = null },
+            ) { id ->
+                if (pick.size == 1) s.saveCardTo(id, pick[0]) else s.saveCardsTo(id, pick)
+                picker = null
+            }
+        } else Column(Modifier.fillMaxSize().background(DetailBg)) {
             Row(
                 Modifier.fillMaxWidth().background(Color(0xFF1A1A1A)).statusBarsPadding().height(56.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -88,11 +109,18 @@ fun DetailScreen(s: AppState, top: Detail, depth: Int) {
                 Segmented(
                     listOf("保存", "音声"), -1,
                     { i ->
-                        val c = currentCard()
                         if (i == 0) {
-                            if (s.settings.saveToSaved) s.saveCardTo(DeckStore.SAVED, c) else picker = c
+                            val cards = currentCards()
+                            when {
+                                cards.isEmpty() -> s.toast("保存できる言葉がありません")
+                                !s.settings.saveToSaved -> { picker = cards }
+                                cards.size == 1 -> s.saveCardTo(DeckStore.SAVED, cards[0])
+                                else -> s.saveCardsTo(DeckStore.SAVED, cards)
+                            }
+                        } else if (top is Detail.Sentence) {
+                            s.speakSentence(top.ja)
                         } else {
-                            s.speakCard(c)
+                            currentCards().firstOrNull()?.let { s.speakCard(it) }
                         }
                     },
                     Modifier.width(190.dp), height = 40.dp, bg = Color(0xFF4F86BF), textColor = Color(0xFF10233D),
@@ -114,10 +142,52 @@ fun DetailScreen(s: AppState, top: Detail, depth: Int) {
                 }
                 is Detail.KanjiChar -> DetailSheet(-1, 0, "", Modifier.weight(1f)) { KanjiBody(s, top.c, null) }
                 is Detail.Word -> DetailSheet(-1, 0, "", Modifier.weight(1f)) { WordBody(s, top.entry.word, top.entry.reading, top.entry, null) }
+                is Detail.Sentence -> DetailSheet(-1, 0, "", Modifier.weight(1f)) { SentenceBody(s, top, tokens, sentenceWords) }
             }
         }
     }
-    picker?.let { c -> DeckPicker(s, "保存先", onPick = { id -> s.saveCardTo(id, c); picker = null }, onDismiss = { picker = null }) }
+}
+
+/**
+ * An example sentence: the sentence (its words tappable), the translation, a speaker,
+ * then every word in it; tap one for its meaning and kanji.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SentenceBody(s: AppState, sen: Detail.Sentence, tokens: List<Token>?, words: List<Entry>) {
+    fun open(e: Entry) {
+        s.addHistory(e)
+        s.details.add(Detail.Word(e))
+    }
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 18.dp), verticalAlignment = Alignment.Top) {
+        FlowRow(Modifier.weight(1f)) {
+            val list = tokens
+            if (list == null) {
+                Text(sen.ja, color = SheetText, fontSize = 26.sp)
+            } else {
+                for (t in list) {
+                    Text(
+                        t.text, fontSize = 26.sp,
+                        color = if (t.highlight) Color(0xFFFF8A80) else SheetText,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable(enabled = t.known) { open(t.entries.first()) },
+                    )
+                }
+            }
+        }
+        Box(
+            Modifier.size(52.dp).clip(RoundedCornerShape(50)).background(Color(0xFF3A3A3A)).clickable { s.speakSentence(sen.ja) }.described("文を読む"),
+            contentAlignment = Alignment.Center,
+        ) { GlyphIcon(Glyph.SPEAKER, Accent, Modifier.size(30.dp)) }
+    }
+    Text(sen.en, color = SheetSub, fontSize = 17.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 18.dp))
+    SheetSection("含まれる言葉")
+    if (tokens != null && words.isEmpty()) {
+        Text("言葉が見つかりませんでした", color = SheetSub, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
+    }
+    for (e in words) EntryRow(e) { open(e) }
+    Spacer(Modifier.height(40.dp))
 }
 
 /** The light grey the sticky lies on in the detail view. */
@@ -176,26 +246,6 @@ private fun LevelBar(s: AppState, card: Card) {
     }
 }
 
-@Composable
-fun DeckPicker(s: AppState, title: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    val decks by produceState<List<DeckInfo>>(emptyList()) { value = withContext(Dispatchers.IO) { s.store.list() } }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(Modifier.height(360.dp).verticalScroll(rememberScrollState())) {
-                for (d in decks) {
-                    Text(
-                        d.name, fontSize = 17.sp,
-                        color = if (d.id == DeckStore.SAVED) KunRed else LocalPal.current.text,
-                        modifier = Modifier.fillMaxWidth().clickable { onPick(d.id) }.padding(vertical = 10.dp),
-                    )
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
-    )
-}
 
 /** One sticky from the deck: its colour band and number on top, then the kanji / word / kana body. */
 @Composable
@@ -359,7 +409,7 @@ private fun ExampleList(s: AppState, examples: List<Example>) {
     SheetSection("例文")
     for (ex in examples) {
         Column(
-            Modifier.fillMaxWidth().clickable { s.details.clear(); s.share(ex.ja) }.padding(horizontal = 14.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().testTag("example").clickable { s.details.add(Detail.Sentence(ex.ja, ex.en)) }.padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
             Text(ex.ja, color = SheetText, fontSize = 19.sp)
             Text(ex.en, color = SheetSub, fontSize = 16.sp)

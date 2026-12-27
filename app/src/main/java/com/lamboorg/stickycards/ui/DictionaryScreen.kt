@@ -89,26 +89,49 @@ fun DictionaryScreen(s: AppState) {
     }
 }
 
+/**
+ * Search. A word you typed comes first, then the kanji in it, then everything related
+ * (longer words, words containing it, English matches).
+ */
 @Composable
 private fun SearchTab(s: AppState) {
-    var results by remember { mutableStateOf<List<Entry>>(emptyList()) }
+    var exact by remember { mutableStateOf<List<Entry>>(emptyList()) }
+    var related by remember { mutableStateOf<List<Entry>>(emptyList()) }
     var kanjiHits by remember { mutableStateOf<List<KanjiInfo>>(emptyList()) }
     val q = s.dictQuery
     LaunchedEffect(q) {
         delay(180)
         val db = s.dict ?: return@LaunchedEffect
-        results = withContext(Dispatchers.IO) { db.search(q) }
-        kanjiHits = if (q.isNotBlank() && q.length <= 4 && q.all { Kana.isKanji(it) }) {
-            withContext(Dispatchers.IO) { db.kanjiBatch(q.map { it.toString() }).values.toList() }
-        } else emptyList()
+        val t = q.trim()
+        val found = withContext(Dispatchers.IO) { db.search(t) }
+        val jp = Kana.toHiragana(if (Kana.looksLikeRomaji(t)) Kana.romajiToHiragana(t.replace(" ", "")) else t)
+        val (a, b) = found.partition { e -> t.isNotEmpty() && (e.kanji + e.kana).any { it == t || Kana.toHiragana(it) == jp } }
+        val chars = t.filter { Kana.isKanji(it) && it != '々' }.map { it.toString() }.distinct().take(8)
+        val ks = if (chars.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
+            val m = db.kanjiBatch(chars)
+            chars.mapNotNull { m[it] }
+        }
+        exact = a
+        related = b
+        kanjiHits = ks
     }
     Column(Modifier.fillMaxSize().background(SheetBg)) {
         Box(Modifier.background(LocalPal.current.bar)) {
             SearchField(q, { s.dictQuery = it }, "日本語・romaji・English")
         }
+        val groups = listOf(exact.isNotEmpty(), kanjiHits.isNotEmpty(), related.isNotEmpty()).count { it }
         LazyColumn(Modifier.fillMaxSize()) {
+            if (exact.isNotEmpty() && groups > 1) item(key = "h-word") { SheetSection("言葉") }
+            items(exact, key = { "w" + it.id }) { e ->
+                EntryRow(e) {
+                    s.addHistory(e)
+                    s.details.add(Detail.Word(e))
+                }
+            }
+            if (kanjiHits.isNotEmpty() && groups > 1) item(key = "h-kanji") { SheetSection("漢字") }
             items(kanjiHits, key = { "k" + it.c }) { k -> KanjiRow(k) { s.details.add(Detail.KanjiChar(k.c)) } }
-            items(results, key = { it.id }) { e ->
+            if (related.isNotEmpty() && groups > 1) item(key = "h-related") { SheetSection("関連") }
+            items(related, key = { "r" + it.id }) { e ->
                 EntryRow(e) {
                     s.addHistory(e)
                     s.details.add(Detail.Word(e))

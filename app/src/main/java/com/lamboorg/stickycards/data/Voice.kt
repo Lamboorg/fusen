@@ -17,7 +17,13 @@ import java.util.zip.ZipInputStream
 /** One audio file for a word. kind: s = standard-accent recording, k = Kansai-accent recording, v = VOICEVOX, K = kanji readings. */
 class VoiceClip(val kind: Char, val pack: String, val file: String)
 
-class PackInfo(val id: String, val name: String, val file: String, val bytes: Long, val files: Int, val words: Int)
+class PackInfo(val id: String, val name: String, val file: String, val bytes: Long, val files: Int, val words: Int) {
+    /** 例文の音声 (example sentences) rather than words. */
+    val sentences: Boolean get() = id.length >= 2 && id[0] == 's' && id[1].isDigit()
+}
+
+/** A sentence clip: the file, or why there is none. */
+class SentenceAudio(val file: File?, val offline: Boolean)
 
 /**
  * Real pronunciation audio (Kanji alive + WaniKani recordings, VOICEVOX for the rest), downloaded as packs
@@ -25,10 +31,26 @@ class PackInfo(val id: String, val name: String, val file: String, val bytes: Lo
  */
 class Voice(private val ctx: Context) {
     companion object {
-        const val BASE = "https://raw.githubusercontent.com/Lamboorg/sticky-cards/audio/"
+        /** The repo is renamed sticky-cards -> fusen; GitHub redirects the old name, but try both directly. */
+        val BASES = listOf(
+            "https://raw.githubusercontent.com/Lamboorg/fusen/audio/",
+            "https://raw.githubusercontent.com/Lamboorg/sticky-cards/audio/",
+        )
+
+        /** Must match SENTENCE_VERSION in tools/audio/build_sentences.py. */
+        private const val SENTENCE_VERSION = "S1"
+
+        /** File id of an example sentence's clip. */
+        fun sentenceId(ja: String): String {
+            val d = java.security.MessageDigest.getInstance("SHA-1").digest("$SENTENCE_VERSION\t$ja".toByteArray(Charsets.UTF_8))
+            return d.joinToString("") { "%02x".format(it) }.take(14)
+        }
     }
 
     private val dir = File(ctx.filesDir, "audio").apply { mkdirs() }
+
+    /** Sentence clips fetched one by one when tapped (each is a few KB). */
+    private val sentenceCache = File(dir, "sentences").apply { mkdirs() }
 
     @Volatile
     private var index: Map<String, List<VoiceClip>>? = null
@@ -91,7 +113,7 @@ class Voice(private val ctx: Context) {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
         c.readTimeout = 30_000
-        c.setRequestProperty("User-Agent", "StickyCards")
+        c.setRequestProperty("User-Agent", "Fusen")
         if (c.responseCode !in 200..299) {
             c.disconnect()
             throw java.io.IOException("HTTP ${c.responseCode}")
@@ -99,11 +121,32 @@ class Voice(private val ctx: Context) {
         return c
     }
 
+    @Volatile
+    private var baseIndex = 0
+
+    /** GET a file from the audio branch, trying the repo's new name first, then the old one. */
+    private fun fetch(path: String): HttpURLConnection {
+        var missing: java.io.IOException? = null
+        var other: java.io.IOException? = null
+        for (k in BASES.indices) {
+            val i = (baseIndex + k) % BASES.size
+            try {
+                val c = get(BASES[i] + path)
+                baseIndex = i
+                return c
+            } catch (e: java.io.IOException) {
+                if (e.message?.startsWith("HTTP 4") == true) missing = e else other = e
+            }
+        }
+        // a 404 means the file isn't there; anything else (only) means no connection
+        throw missing ?: other ?: java.io.IOException("no connection")
+    }
+
     /** Fetches the pack list and the word index (small). */
     suspend fun refresh() = withContext(Dispatchers.IO) {
-        val manifest = get(BASE + "manifest.json").let { c -> try { c.inputStream.readBytes().toString(Charsets.UTF_8) } finally { c.disconnect() } }
+        val manifest = fetch("manifest.json").let { c -> try { c.inputStream.readBytes().toString(Charsets.UTF_8) } finally { c.disconnect() } }
         val tmp = File(dir, "index.tsv.tmp")
-        get(BASE + "index.tsv").let { c -> try { c.inputStream.use { inp -> tmp.outputStream().use { inp.copyTo(it) } } } finally { c.disconnect() } }
+        fetch("index.tsv").let { c -> try { c.inputStream.use { inp -> tmp.outputStream().use { inp.copyTo(it) } } } finally { c.disconnect() } }
         tmp.renameTo(File(dir, "index.tsv"))
         File(dir, "manifest.json").writeText(manifest)
         loadLocal()
@@ -112,7 +155,7 @@ class Voice(private val ctx: Context) {
     suspend fun download(p: PackInfo, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
         val target = File(dir, p.id)
         val zip = File(dir, p.id + ".zip.part")
-        val c = get(BASE + p.file)
+        val c = fetch(p.file)
         try {
             val total = if (c.contentLengthLong > 0) c.contentLengthLong else p.bytes
             c.inputStream.use { inp ->
@@ -150,6 +193,34 @@ class Voice(private val ctx: Context) {
     fun delete(p: PackInfo) {
         File(dir, p.id).deleteRecursively()
         installedRev++
+    }
+
+    /**
+     * The clip of an example sentence (VOICEVOX, every reading checked when it was built): from an installed
+     * 例文 pack, from the cache, or downloaded now. file is null when the sentence has no clip (or we're offline).
+     */
+    suspend fun sentenceAudio(ja: String): SentenceAudio = withContext(Dispatchers.IO) {
+        val id = sentenceId(ja)
+        for (p in packs) {
+            if (!p.sentences) continue
+            val f = File(dir, "${p.id}/$id.ogg")
+            if (f.exists()) return@withContext SentenceAudio(f, false)
+        }
+        val cached = File(sentenceCache, "$id.ogg")
+        if (cached.exists() && cached.length() > 0) return@withContext SentenceAudio(cached, false)
+        try {
+            val c = fetch("s/${id.take(2)}/$id.ogg")
+            val tmp = File(sentenceCache, "$id.part")
+            try {
+                c.inputStream.use { inp -> tmp.outputStream().use { inp.copyTo(it) } }
+            } finally {
+                c.disconnect()
+            }
+            if (tmp.length() > 0 && tmp.renameTo(cached)) SentenceAudio(cached, false) else SentenceAudio(null, false)
+        } catch (e: java.io.IOException) {
+            // "HTTP 404": this sentence has no clip; anything else: no connection
+            SentenceAudio(null, e.message?.startsWith("HTTP 4") != true)
+        }
     }
 
     fun installedBytes(): Long = dir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }

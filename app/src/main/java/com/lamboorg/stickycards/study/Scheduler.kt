@@ -12,15 +12,20 @@ import kotlin.random.Random
 enum class Answer { WRONG, RIGHT, PERFECT }
 
 data class SrsConfig(
-    /** Days to wait after reaching each colour: red, orange, yellow, light green, green. Cumulative 1+3+9+30. */
-    val intervals: List<Int> = listOf(0, 1, 3, 9, 30),
-    /** How many new red stickies come into play per session/round (the "red slider"). */
+    /** Days to wait after reaching each colour: red, (orange: see orangeMinutes), yellow, light green, green. */
+    val intervals: List<Int> = listOf(0, 0, 3, 9, 30),
+    /** SRS: an orange sticky comes back after this many minutes. */
+    val orangeMinutes: Int = 5,
+    /** New red stickies: per day in SRS mode, per round in Sticky mode (the "red slider"). */
     val newPerSession: Int = 10,
-    /** Sticky mode: bring greens back after this many days (0 = never). */
+    /** Bring mastered stickies (SRS) / greens (Sticky mode) back after this many days (0 = never). They stay green. */
     val recycleGreenDays: Int = 0,
+    /** Stickies you got wrong come first. */
     val mostIncorrectFirst: Boolean = true,
     /** Pass = -1: "don't know" moves one colour back instead of straight to red. */
     val passMinusOne: Boolean = false,
+    /** Off: no random order, stickies come in deck order (studying along with a book). */
+    val shuffle: Boolean = true,
 )
 
 /**
@@ -62,12 +67,26 @@ object Scheduler {
             }
         }
         if (st.level == 4 && before < 4) st.greenAt = now
-        st.due = now + cfg.intervals.getOrElse(st.level) { 30 } * DAY_MS
+        // green answered right again = mastered
+        st.mastered = a != Answer.WRONG && before == 4
+        st.due = when {
+            st.mastered -> if (cfg.recycleGreenDays > 0) now + cfg.recycleGreenDays * DAY_MS else Long.MAX_VALUE
+            st.level == 0 -> now
+            st.level == 1 -> now + cfg.orangeMinutes * 60_000L
+            else -> now + cfg.intervals.getOrElse(st.level) { 30 } * DAY_MS
+        }
     }
 
-    fun isDue(st: CardState?, now: Long): Boolean = st != null && st.seen && st.due <= now
+    fun isDue(st: CardState?, now: Long, cfg: SrsConfig = SrsConfig()): Boolean {
+        if (st == null || !st.seen) return false
+        if (st.mastered) return cfg.recycleGreenDays > 0 && now - st.lastAsked >= cfg.recycleGreenDays * DAY_MS
+        return st.due <= now
+    }
 
-    fun dueCount(deck: Deck, now: Long): Int = deck.cards.count { isDue(deck.peek(it), now) }
+    fun dueCount(deck: Deck, now: Long, cfg: SrsConfig = SrsConfig()): Int = deck.cards.count { isDue(deck.peek(it), now, cfg) }
+
+    /** SRS: how many new stickies may still start today. */
+    fun newLeftToday(deck: Deck, cfg: SrsConfig, now: Long): Int = (cfg.newPerSession - deck.newStartedToday(now)).coerceAtLeast(0)
 
     fun newCount(deck: Deck): Int = deck.cards.count { deck.peek(it)?.seen != true }
 
@@ -75,14 +94,27 @@ object Scheduler {
         if (mode == StudyMode.SRS) srsQueue(deck, cfg, now, rnd) else stickyQueue(deck, cfg, now, rnd)
 
     private fun srsQueue(deck: Deck, cfg: SrsConfig, now: Long, rnd: Random): List<Card> {
-        val due = deck.cards.filter { isDue(deck.peek(it), now) }
-        val redsSeen = due.filter { deck.level(it) == 0 }
-        val reds = if (cfg.mostIncorrectFirst) redsSeen.sortedByDescending { deck.peek(it)?.wrong ?: 0 }
-        else redsSeen.shuffled(rnd)
-        val others = due.filter { deck.level(it) > 0 }.sortedBy { deck.peek(it)?.due ?: 0L }
-        val fresh = deck.cards.filter { deck.peek(it)?.seen != true }.shuffled(rnd).take(cfg.newPerSession)
-        return reds + interleave(others, fresh)
+        // deck order unless shuffled
+        val due = deck.cards.filter { isDue(deck.peek(it), now, cfg) }
+        val unseen = deck.cards.filter { deck.peek(it)?.seen != true }
+        val fresh = (if (cfg.shuffle) unseen.shuffled(rnd) else unseen).take(newLeftToday(deck, cfg, now))
+        val reds = due.filter { deck.level(it) == 0 }
+        val others = due.filter { deck.level(it) > 0 }
+        if (cfg.mostIncorrectFirst) {
+            // wrong ones first, the most missed first
+            val r = (if (cfg.shuffle) reds.shuffled(rnd) else reds).sortedByDescending { deck.peek(it)?.wrong ?: 0 }
+            val o = if (cfg.shuffle) others.sortedBy { deck.peek(it)?.due ?: 0L } else others
+            return r + interleave(o, fresh)
+        }
+        return interleave(if (cfg.shuffle) due.shuffled(rnd) else due, fresh)
     }
+
+    /** SRS, later in a session: stickies that came due meanwhile (oranges after their few minutes). */
+    fun dueAgain(deck: Deck, cfg: SrsConfig, now: Long, asked: Map<String, Int>): List<Card> =
+        deck.cards.filter { c ->
+            val st = deck.peek(c)
+            st != null && st.level >= 1 && isDue(st, now, cfg) && (asked[c.key] ?: 0) < 4
+        }
 
     private fun stickyQueue(deck: Deck, cfg: SrsConfig, now: Long, rnd: Random): List<Card> {
         val problems = ArrayList<Card>()
@@ -97,16 +129,21 @@ object Scheduler {
                 cfg.recycleGreenDays > 0 && now - s.greenAt >= cfg.recycleGreenDays * DAY_MS -> working += c
             }
         }
-        val p = if (cfg.mostIncorrectFirst) problems.sortedByDescending { deck.peek(it)?.wrong ?: 0 } else problems.shuffled(rnd)
-        val w = working.sortedWith(compareBy<Card>({ deck.level(it) }, { deck.peek(it)?.lastAsked ?: 0L }))
+        val p = when {
+            cfg.mostIncorrectFirst -> (if (cfg.shuffle) problems.shuffled(rnd) else problems).sortedByDescending { deck.peek(it)?.wrong ?: 0 }
+            cfg.shuffle -> problems.shuffled(rnd)
+            else -> problems
+        }
+        val w = if (cfg.shuffle) working.sortedWith(compareBy<Card>({ deck.level(it) }, { deck.peek(it)?.lastAsked ?: 0L })) else working
         // struggling? stop introducing new stickies and loop the problem ones
         val newCount = (cfg.newPerSession - problems.size).coerceAtLeast(0)
-        val round = ArrayList<Card>()
-        round += p.take(ROUND)
-        round += w.take((ROUND - round.size).coerceAtLeast(ROUND / 3))
-        round += unseen.take(newCount)   // deck order: progressively works through the deck
-        round.shuffle(rnd)
-        return round
+        val first = p.take(ROUND)
+        val rest = ArrayList<Card>()
+        rest += w.take((ROUND - first.size).coerceAtLeast(ROUND / 3))
+        rest += unseen.take(newCount)   // deck order: progressively works through the deck
+        if (!cfg.shuffle) return first + rest
+        if (cfg.mostIncorrectFirst) return first + rest.shuffled(rnd)
+        return (first + rest).shuffled(rnd)
     }
 
     private fun interleave(a: List<Card>, b: List<Card>): List<Card> {
@@ -177,10 +214,17 @@ class StudySession(
         return q.isNotEmpty()
     }
 
+    private val asked = HashMap<String, Int>()
+
     /** Next sticky, or null when the session is over. */
     fun next(now: Long): Card? {
-        if (queue.isEmpty() && mode == StudyMode.STICKY) {
-            if (!refill(now)) deckFinished = true
+        if (queue.isEmpty()) {
+            if (mode == StudyMode.STICKY) {
+                if (!refill(now)) deckFinished = true
+            } else {
+                // oranges come back after their few minutes if you're still studying
+                queue.addAll(Scheduler.dueAgain(deck, cfg, now, asked))
+            }
         }
         current = queue.removeFirstOrNull()
         return current
@@ -189,7 +233,10 @@ class StudySession(
     fun answer(a: Answer, now: Long) {
         val c = current ?: return
         val reds = deck.cards.count { deck.level(it) == 0 }
+        val fresh = deck.peek(c)?.seen != true
         Scheduler.answer(deck.state(c), a, now, cfg, reds)
+        if (fresh) deck.recordNew(now)
+        asked[c.key] = (asked[c.key] ?: 0) + 1
         answered++
         if (a != Answer.WRONG) correct++
         deck.recordToday(now, a != Answer.WRONG)

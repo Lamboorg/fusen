@@ -1,8 +1,9 @@
-# Sticky Cards
+# Fusen 付箋
 
-An Android kanji & vocabulary flashcard app in the spirit of the old iOS app StickyStudy: colour-coded
-"sticky" cards that go from red to green, piles you can see, a zoomable map of the whole deck, handwriting
-practice with stroke checking, and an offline dictionary. Everything works offline (except ニュース).
+An Android kanji & vocabulary app built on sticky notes: every card is a "fusen" that goes from red to green,
+you can see your piles grow, browse the whole deck as one zoomable wall of stickies, write kanji by hand and compare
+them with the real strokes, and look anything up in an offline dictionary. Everything works offline (except ニュース
+and example-sentence audio you haven't downloaded yet).
 
 ## Download
 
@@ -10,45 +11,36 @@ Grab the APK from [Releases](../../releases/latest), or add this repo to **Obtai
 
 ## What's in it
 
-**Decks** — JLPT Kanji N5–N1, JLPT Vocab N5–N1, Joyo Kanji, School Grade 1–6 + 中学, Top 500 Kanji,
+**Decks**: JLPT Kanji N5–N1, JLPT Vocab N5–N1, Joyo Kanji, School Grade 1–6 + 中学, Top 500 Kanji,
 Hiragana, Katakana, plus Saved, Dictionary History and your own decks (folder button → ＋).
 
-**Two study modes**
+**Two study modes** (設定 → モード)
 
-- **Sticky mode** (StickyStudy's own): a finish line. It works through the deck front to back; stickies you miss
-  stay red and loop until you make progress, and while too many are red it stops adding new ones. Every right
-  answer moves a sticky one colour toward ★, so the deck is done when everything is green. Set a goal date and
-  the 勉強 screen tells you how many right answers you need today.
-- **SRS mode**: classic spaced repetition. Each colour has a wait (1 / 3 / 9 / 30 days by default) before the
-  sticky is due again; a session asks what's due plus a few new reds.
+- **Sticky mode**: a finish line. It works through the deck front to back; stickies you miss stay red and loop
+  until you make progress, and while too many are red it stops adding new ones. Every right answer moves a sticky
+  one colour toward green, so the deck is done when everything is green. Tap the calendar under the piles to set a
+  goal day; it tells you how many right answers you need each day.
+- **SRS mode**: spaced repetition. 設定 → SRS sets how many new stickies a day (1–50) and how long each colour
+  waits: orange 5–60 minutes, yellow 1–30 days, light green 2–30 days, green 4–30 days. Green answered right again
+  is mastered; mastered stickies can come back after 10–200 days (still green).
 
-Answer with the buttons or swipe: → わかる (one colour up), ↑ 余裕 (straight to ★), ← わからない (back to red,
-or one colour back with パス=-1).
+Both: wrong stickies first (can be turned off), random order or deck order (for studying along with a book).
 
-**Study styles** — Q = 見る, 書く (write it, strokes checked), 英語, 読み, 2タップ, 音声.
+**Studying**: kanji and kana are written by hand (ヒント / 答え / リセット); after the last stroke the correct
+strokes animate on the left next to what you wrote on the right. Words are "did you know it?". Answer with
+✗ / ★ / ✓ or swipe. Other styles: 見る, 英語, 読み, 2タップ, 音声.
 
-**一覧** — list or tile view (Flip; pinch the tiles to zoom), colour map strip, search, sort (ABC / 色 / 不特定 /
-不正解 / 日付 / フラグ), filter by colour or flag, long-press to recolour / flag / delete, copy / move / delete ranges.
+**一覧**: list, or Flip: the whole deck as a wall of stickies you pinch-zoom like a picture; search, sort, filter,
+long-press to recolour / flag / delete, copy / move / delete ranges.
 
-**履歴** — colour distribution and progress % per session, session times.
+**辞書**: search in kanji, kana, romaji or English; the word you typed comes first, then its kanji, then related
+words. Tap an example sentence to see its words (tap one for its meaning and kanji) and hear it. 翻訳 splits pasted
+Japanese into dictionary words; ニュース reads BBC News Japan / NHK headlines the same way.
 
-**辞書** — search in kanji, kana, romaji or English; 翻訳 splits pasted Japanese into dictionary words
-(conjugations undone) and can save all of them as stickies; ニュース reads BBC News Japan / NHK headlines the same
-way. Share text from any app to Sticky Cards to open it in 翻訳.
-
-**Detail** — readings, meaning, radical, parts, stroke order (S), 見る/書く writing practice with
-ガイド / アニメート / リセット, 関連 words, 例文, 似ている kanji.
-
-**設定** — import / export, reset, remove duplicates, transfer progress between decks, all the study options,
-SRS intervals, backup to a file (e.g. into Proton Drive), dark mode.
-
-**音声** — real voices, downloaded in packs (設定 → 音声パック, then offline):
-native recordings from Kanji alive and WaniKani first; words with no recording and every kanji's readings are
-VOICEVOX (九州そら). Packs are built by `tools/audio/build_audio.py` on CI and published on the `audio` branch.
-A clip is only used when its reading matches the dictionary reading, and VOICEVOX clips are only kept when the
-engine's pronunciation equals the dictionary reading (otherwise they're made from the kana), so readings are never
-wrong. WaniKani's female voice has a Kansai accent; that can be switched off. If a word has no clip, the phone's TTS
-(if any) is given the kana, not the kanji.
+**音声**: real voices first (Kanji alive and WaniKani recordings), VOICEVOX (九州そら) for the rest and for every
+example sentence. Every clip's reading is checked when the packs are built: word clips must match the dictionary
+reading; sentence clips must match UniDic or Sudachi (otherwise the kanji are spelled out in kana and checked again,
+or the sentence gets no clip). Packs are built by `tools/audio/` on CI and published on the `audio` branch.
 
 ## Building
 
@@ -57,19 +49,19 @@ wrong. WaniKani's female voice has a Kansai accent; that can be switched off. If
 ```
 
 CI builds and tests every push and publishes a release whenever `appVersionName` in `gradle.properties` changes.
+It also renders the main screens with Robolectric and pushes them to the `screens` branch.
 Signing uses the `LAMBOORG_KEYSTORE_*` secrets if they exist, otherwise the dev key in `signing/`.
 
 `app/src/main/assets/dict.db.gz` is generated by `tools/build_data.py` (see the docstring for the sources).
 
 ## Data and credits
 
-- JMdict and KANJIDIC2 — Electronic Dictionary Research and Development Group, CC BY-SA 4.0
-- KanjiVG stroke order — Ulrich Apel, CC BY-SA 3.0
-- Example sentences — Tanaka Corpus / Tatoeba, CC BY 2.0 FR
-- JLPT kanji levels — [kanji-data](https://github.com/davidluzgouveia/kanji-data)
-- JLPT vocabulary — [open-anki-jlpt-decks](https://github.com/jamsinclair/open-anki-jlpt-decks) (Jonathan Waller's lists, CC BY)
-- Recordings — [Kanji alive](https://kanjialive.com) (CC BY 4.0) and [WaniKani / Tofugu](https://github.com/tofugu/japanese-vocabulary-pronunciation-audio) (CC BY-SA 4.0); trimmed, loudness-normalised and re-encoded
-- Synthesised voice — VOICEVOX:九州そら
+- JMdict and KANJIDIC2: Electronic Dictionary Research and Development Group, CC BY-SA 4.0
+- KanjiVG stroke order: Ulrich Apel, CC BY-SA 3.0
+- Example sentences: Tanaka Corpus / Tatoeba, CC BY 2.0 FR
+- JLPT kanji levels: [kanji-data](https://github.com/davidluzgouveia/kanji-data)
+- JLPT vocabulary: [open-anki-jlpt-decks](https://github.com/jamsinclair/open-anki-jlpt-decks) (Jonathan Waller's lists, CC BY)
+- Recordings: [Kanji alive](https://kanjialive.com) (CC BY 4.0) and [WaniKani / Tofugu](https://github.com/tofugu/japanese-vocabulary-pronunciation-audio) (CC BY-SA 4.0); trimmed, loudness-normalised and re-encoded
+- Synthesised voice: VOICEVOX:九州そら
 
 The dictionary database is a derivative of these and is shared under CC BY-SA 4.0.
-Not affiliated with StickyStudy; this is a personal re-creation of the idea for Android.

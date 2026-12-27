@@ -58,6 +58,16 @@ class Settings(context: Context) {
     var recycleGreenDays: Int by PrefInt(sp, "recycleGreenDays", 0)
     var mostIncorrectFirst: Boolean by PrefBool(sp, "mostIncorrectFirst", true)
 
+    /** SRS: orange comes back after this many minutes. */
+    var orangeMinutes: Int by PrefInt(sp, "orangeMinutes", 5)
+
+    /** Mastered stickies (green answered right again) come back after recycleDays when this is on. */
+    var recycleOn: Boolean by PrefBool(sp, "recycleOn", false)
+    var recycleDays: Int by PrefInt(sp, "recycleDays", 100)
+
+    /** Off: stickies come in deck order (for studying along with a book). */
+    var shuffle: Boolean by PrefBool(sp, "shuffle", true)
+
     // その他
     var autoAudio: Int by PrefInt(sp, "autoAudio", 1)        // 0 なし, 1 1回再生, 2 2回再生
     var kansaiVoice: Boolean by PrefBool(sp, "kansaiVoice", true)
@@ -73,11 +83,13 @@ class Settings(context: Context) {
     var bigRelated: Boolean by PrefBool(sp, "bigRelated", false)
 
     fun srs(): SrsConfig = SrsConfig(
-        intervals = listOf(0, int1, int2, int3, int4),
-        newPerSession = newPerSession,
-        recycleGreenDays = recycleGreenDays,
+        intervals = listOf(0, 0, int2.coerceIn(1, 30), int3.coerceIn(2, 30), int4.coerceIn(4, 30)),
+        orangeMinutes = orangeMinutes.coerceIn(5, 60),
+        newPerSession = newPerSession.coerceIn(1, 50),
+        recycleGreenDays = if (recycleOn) recycleDays.coerceIn(10, 200) else 0,
         mostIncorrectFirst = mostIncorrectFirst,
         passMinusOne = passMinusOne,
+        shuffle = shuffle,
     )
 
     fun browseDefault(): BrowseOpts {
