@@ -1,6 +1,6 @@
-# Builds the voice packs (real recordings + VOICEVOX for the gaps) and the example-sentence audio, and publishes
-# them on the `audio` branch, where the app downloads them from (設定 → 音声パック, and 例文 when tapped).
-# Rendering is split over many runners (VOICEVOX on CPU is slow); sentence clips already published are reused.
+# Builds the voice packs (real recordings + VOICEVOX for the gaps and for every common word) and the
+# example-sentence audio, and publishes them on the `audio` branch; the Android workflow packs them into the APK.
+# Rendering is split over many runners (VOICEVOX on CPU is slow); clips already published are reused.
 name: Voice packs
 
 on:
@@ -41,16 +41,24 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
       - name: Sources (WaniKani/Tofugu, Kanji alive)
         run: bash tools/audio/sources.sh
+      - name: Published packs (to reuse)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # the pack zips at the top of the audio branch, not the sentence clips under s/
+          git clone -q --depth 1 --filter=blob:none --sparse -b audio \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" /tmp/prev || mkdir -p /tmp/prev
+          ls -la /tmp/prev
       - name: Render shard ${{ matrix.shard }}
         run: |
           python tools/audio/build_audio.py --app . --tofugu /tmp/tofugu --pitch tools/audio/tofugu_pitch.tsv \
             --kanjialive "$(cat /tmp/ka_dir)" --kadata /tmp/ka_data.csv --engine http://127.0.0.1:50021 \
-            --render /tmp/render --shard ${{ matrix.shard }}/$SHARDS
+            --render /tmp/render --shard ${{ matrix.shard }}/$SHARDS --prev /tmp/prev
       - uses: actions/upload-artifact@v4
         with:
           name: render-${{ matrix.shard }}
           path: /tmp/render
-          retention-days: 3
+          retention-days: 1
 
   sentences:
     runs-on: ubuntu-latest
@@ -76,7 +84,13 @@ jobs:
           # full UniDic when its download server answers, else unidic-lite (Sudachi is the second opinion either way)
           pip install -q unidic && for i in 1 2 3; do python -m unidic download && break; sleep 20; done || true
       - name: Published clips (to reuse)
-        run: git clone -q --depth 1 -b audio "https://github.com/${GITHUB_REPOSITORY}.git" /tmp/prev || mkdir -p /tmp/prev
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # only the sentence clips (s/), not the pack zips
+          (git clone -q --depth 1 --filter=blob:none --no-checkout -b audio \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" /tmp/prev \
+            && git -C /tmp/prev sparse-checkout set --no-cone '/s/' && git -C /tmp/prev checkout -q audio) || mkdir -p /tmp/prev
       - name: Render sentences, shard ${{ matrix.shard }}
         run: |
           python tools/audio/build_sentences.py --app . --engine http://127.0.0.1:50021 \
@@ -85,7 +99,7 @@ jobs:
         with:
           name: sentences-${{ matrix.shard }}
           path: /tmp/sent
-          retention-days: 3
+          retention-days: 1
 
   publish:
     needs: [render, sentences]

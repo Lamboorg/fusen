@@ -199,6 +199,22 @@ class UiSmokeTest {
         rule.onAllNodesWithTag("example").onFirst().performScrollTo().performClick()
         idle()
         waitFor("含まれる言葉")
+        // 保存 on a sentence saves the sentence itself, as one sticky
+        tap("保存")
+        waitFor("どのデックに保存する？")
+        tap("Saved")
+        waitFor("含まれる言葉")
+        val store = ApplicationProvider.getApplicationContext<StickyApp>().store
+        val saveBy = System.currentTimeMillis() + 20_000
+        while (store.load(com.lamboorg.stickycards.data.DeckStore.SAVED).cards.none { it.kind == CardKind.SENTENCE } &&
+            System.currentTimeMillis() < saveBy
+        ) {
+            idle()
+            Thread.sleep(50)
+        }
+        val saved = store.load(com.lamboorg.stickycards.data.DeckStore.SAVED).cards
+        assertEquals(1, saved.count { it.kind == CardKind.SENTENCE })
+        assertTrue(saved.none { it.kind == CardKind.WORD })
         back()
         // 保存 opens a page with the decks (not a pop-up)
         tap("保存")

@@ -183,6 +183,42 @@ class ScreenshotTest {
             back()
             back()
         }
+        step("sentence stickies") {
+            // three sentence stickies in Saved: the study card, its answer, the list, the Flip map and the detail
+            val sentences = listOf(
+                "日本は中国の東方にある。" to "Japan lies to the east of China.",
+                "彼は、しばしば、無駄骨を折る。" to "He often makes futile efforts.",
+                "ソフイーは未知の差し出し人からまた手紙が来るのを心待ちにしていた。" to "Sophie was eagerly waiting for another letter from the unknown sender.",
+            )
+            rule.runOnUiThread {
+                for ((ja, en) in sentences) {
+                    app.store.addTo(com.lamboorg.stickycards.data.DeckStore.SAVED, com.lamboorg.stickycards.data.Card(com.lamboorg.stickycards.data.CardKind.SENTENCE, ja, "", en))
+                }
+                app.ui!!.details.clear()
+                app.ui!!.openDeck(com.lamboorg.stickycards.data.DeckStore.SAVED)
+            }
+            settle(1500)
+            tap("勉強", last = true)
+            tap("開始")
+            shot("17_sentence_study")
+            tap("答えを見る")
+            waitFor("含まれる言葉")
+            shot("18_sentence_answer")
+            back()
+            settle()
+            tap("一覧")
+            shot("19_sentence_list")
+            tap("Flip")
+            shot("20_sentence_flip")
+            tap("Flip")
+            rule.runOnUiThread {
+                val st = app.ui!!
+                st.details.add(com.lamboorg.stickycards.ui.Detail.Cards(st.deck!!.cards.toList(), 2))
+            }
+            waitFor("含まれる言葉")
+            shot("21_sentence_detail")
+            back()
+        }
         step("settings") {
             tap("設定", last = true)
             shot("14_settings")

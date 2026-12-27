@@ -177,6 +177,7 @@ class AppState(val app: StickyApp, private val scope: CoroutineScope) {
             }
             CardKind.KANA -> tts(c.q, times)
             CardKind.WORD -> speakWord(c.q, c.reading, times)
+            CardKind.SENTENCE -> speakSentence(c.q, times)
         }
     }
 
@@ -203,15 +204,15 @@ class AppState(val app: StickyApp, private val scope: CoroutineScope) {
     }
 
     /** An example sentence: its VOICEVOX clip (built in, or downloaded on first play), else the phone's TTS. */
-    fun speakSentence(ja: String) {
+    fun speakSentence(ja: String, times: Int = 1) {
         scope.launch {
             val r = app.voice.sentenceAudio(ja)
             val f = r.ref
             if (f != null) {
-                app.voice.play(f, 1)
+                app.voice.play(f, times)
                 return@launch
             }
-            if (settings.ttsFallback && app.speaker.speak(ja, 1)) return@launch
+            if (settings.ttsFallback && app.speaker.speak(ja, times)) return@launch
             toast(if (r.offline) "音声をダウンロードできませんでした（オフライン？）" else "この文の音声はまだありません")
         }
     }

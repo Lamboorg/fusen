@@ -2,8 +2,12 @@ package com.lamboorg.stickycards.data
 
 import java.util.TimeZone
 
-/** What a sticky holds. Kanji stickies get their readings/meaning from the dictionary. */
-enum class CardKind { KANJI, WORD, KANA }
+/**
+ * What a sticky holds. Kanji stickies get their readings/meaning from the dictionary.
+ * SENTENCE: a whole example sentence on one sticky (q = the sentence, meaning = its translation).
+ * New kinds go at the end: decks store the ordinal.
+ */
+enum class CardKind { KANJI, WORD, KANA, SENTENCE }
 
 class Card(
     val kind: CardKind,

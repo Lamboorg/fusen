@@ -63,7 +63,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private fun titleOf(d: Detail, page: Int = -1): String = when (d) {
-    is Detail.Cards -> d.cards.getOrNull(if (page >= 0) page else d.start)?.q.orEmpty()
+    is Detail.Cards -> d.cards.getOrNull(if (page >= 0) page else d.start)?.let { if (it.kind == CardKind.SENTENCE) "例文" else it.q }.orEmpty()
     is Detail.KanjiChar -> d.c
     is Detail.Word -> d.entry.word
     is Detail.Sentence -> "例文"
@@ -81,21 +81,12 @@ fun DetailScreen(s: AppState, top: Detail, depth: Int) {
         if (pager != null) {
             LaunchedEffect(pager.currentPage) { s.stopAudio() }
         }
-        // a sentence's words, for its word list and for 保存
-        val tokens by produceState<List<Token>?>(null, top) {
-            value = if (top is Detail.Sentence) {
-                withContext(Dispatchers.Default) { s.dict?.let { Translator.tokenize(it, top.ja) }.orEmpty() }
-            } else {
-                emptyList()
-            }
-        }
-        val sentenceWords = remember(tokens) { tokens.orEmpty().filter { it.highlight }.map { it.entries.first() }.distinctBy { it.id } }
-
         fun currentCards(): List<Card> = when (top) {
             is Detail.Cards -> listOf(top.cards[pager?.currentPage ?: top.start])
             is Detail.KanjiChar -> listOf(s.store.makeKanjiCard(top.c))
             is Detail.Word -> listOf(Card(CardKind.WORD, top.entry.word, top.entry.reading, top.entry.shortGloss()))
-            is Detail.Sentence -> sentenceWords.map { e -> Card(CardKind.WORD, e.word, e.reading, e.shortGloss()) }
+            // the whole sentence on one sticky (its words are listed on it, each tappable)
+            is Detail.Sentence -> listOf(Card(CardKind.SENTENCE, top.ja, "", top.en))
         }
 
         val pick = picker
@@ -158,10 +149,20 @@ fun DetailScreen(s: AppState, top: Detail, depth: Int) {
                 }
                 is Detail.KanjiChar -> DetailSheet(-1, 0, "", Modifier.weight(1f)) { KanjiBody(s, top.c, null) }
                 is Detail.Word -> DetailSheet(-1, 0, "", Modifier.weight(1f)) { WordBody(s, top.entry.word, top.entry.reading, top.entry, null) }
-                is Detail.Sentence -> DetailSheet(-1, 0, "", Modifier.weight(1f)) { SentenceBody(s, top, tokens, sentenceWords) }
+                is Detail.Sentence -> DetailSheet(-1, 0, "", Modifier.weight(1f)) { SentenceCardBody(s, top.ja, top.en) }
             }
         }
     }
+}
+
+/** A sentence (an example, or a sentence sticky): it split into words, then [SentenceBody]. */
+@Composable
+internal fun SentenceCardBody(s: AppState, ja: String, en: String) {
+    val tokens by produceState<List<Token>?>(null, ja) {
+        value = withContext(Dispatchers.Default) { s.dict?.let { Translator.tokenize(it, ja) }.orEmpty() }
+    }
+    val words = remember(tokens) { tokens.orEmpty().filter { it.highlight }.map { it.entries.first() }.distinctBy { it.id } }
+    SentenceBody(s, ja, en, tokens, words)
 }
 
 /**
@@ -170,7 +171,7 @@ fun DetailScreen(s: AppState, top: Detail, depth: Int) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SentenceBody(s: AppState, sen: Detail.Sentence, tokens: List<Token>?, words: List<Entry>) {
+private fun SentenceBody(s: AppState, ja: String, en: String, tokens: List<Token>?, words: List<Entry>) {
     fun open(e: Entry) {
         s.addHistory(e)
         s.details.add(Detail.Word(e))
@@ -179,7 +180,7 @@ private fun SentenceBody(s: AppState, sen: Detail.Sentence, tokens: List<Token>?
         FlowRow(Modifier.weight(1f)) {
             val list = tokens
             if (list == null) {
-                Text(sen.ja, color = SheetText, fontSize = 26.sp)
+                Text(ja, color = SheetText, fontSize = 26.sp)
             } else {
                 var i = 0
                 while (i < list.size) {
@@ -203,11 +204,11 @@ private fun SentenceBody(s: AppState, sen: Detail.Sentence, tokens: List<Token>?
             }
         }
         Box(
-            Modifier.size(52.dp).clip(RoundedCornerShape(50)).background(Color(0xFF3A3A3A)).clickable { s.speakSentence(sen.ja) }.described("文を読む"),
+            Modifier.size(52.dp).clip(RoundedCornerShape(50)).background(Color(0xFF3A3A3A)).clickable { s.speakSentence(ja) }.described("文を読む"),
             contentAlignment = Alignment.Center,
         ) { GlyphIcon(Glyph.SPEAKER, Accent, Modifier.size(30.dp)) }
     }
-    Text(sen.en, color = SheetSub, fontSize = 17.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 18.dp))
+    Text(en, color = SheetSub, fontSize = 17.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 18.dp))
     SheetSection("含まれる言葉")
     if (tokens != null && words.isEmpty()) {
         Text("言葉が見つかりませんでした", color = SheetSub, fontSize = 15.sp, modifier = Modifier.padding(16.dp))
@@ -312,6 +313,7 @@ private fun CardDetail(s: AppState, card: Card) {
             CardKind.KANJI -> KanjiBody(s, card.q, card)
             CardKind.KANA -> KanaBody(s, card)
             CardKind.WORD -> WordBody(s, card.q, card.reading, null, card)
+            CardKind.SENTENCE -> SentenceCardBody(s, card.q, card.meaning)
         }
     }
 }

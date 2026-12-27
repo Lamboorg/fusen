@@ -7,6 +7,8 @@ For every word in the JLPT vocabulary decks it picks real recordings first:
 and, where no standard recording exists, a VOICEVOX clip:
   v  VOICEVOX synthesis (credit: VOICEVOX:<voice>)
 Every kanji in the kanji decks gets a clip of its readings (K), read from kana.
+Every other common dictionary word, and every word used in the example sentences, gets a VOICEVOX clip too
+(pack "common"), so almost anything you look up can be heard.
 
 A recording is only used when its own word/reading label matches the card's reading. A VOICEVOX clip is only
 kept when the engine's pronunciation of the word equals the dictionary reading; otherwise the word is
@@ -187,6 +189,7 @@ def main():
     ap.add_argument('--shard', default='0/1', help='i/N: render the files whose id hashes to i')
     ap.add_argument('--merge', help='dir(s) of rendered files (comma separated): build the packs from them')
     ap.add_argument('--limit', type=int, default=0, help='only N words per deck (testing)')
+    ap.add_argument('--prev', help='checkout of the published audio branch (its pack zips): reuse the clips already made')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     a = ap.parse_args()
 
@@ -318,6 +321,38 @@ def main():
         index.append((c, '', 'K', 'kanji', fid))
         jobs.append(('kanji', 'kanji', fid, text))
 
+    # every common dictionary word (JMdict priority), and every word the example sentences use, that has no clip yet
+    have = {(norm_word(w).lstrip('〜'), r.lstrip('〜')) for (w, r, k, _, _) in index if k != 'K'}
+    have |= {(w.lstrip('〜'), r.lstrip('〜')) for (w, r) in recs}
+    entries = {eid: (kj or '', kn or '', rank, ko) for eid, kj, kn, rank, ko in
+               db.execute('select id, kanji, kana, rank, kanaonly from entry')}
+    wanted = {eid for eid, e in entries.items() if e[2] < 99}
+    best_of = {}
+    for w, eid, rank in db.execute('select f.text, f.id, e.rank from form f join entry e on e.id = f.id '
+                                   'where f.text in (select distinct word from exword)'):
+        if w not in best_of or (rank, eid) < best_of[w]:
+            best_of[w] = (rank, eid)
+    wanted |= {eid for _, eid in best_of.values()}
+    n_common = 0
+    for eid in sorted(wanted):
+        kj, kn, rank, ko = entries[eid]
+        kanji_forms = [x for x in kj.split('|') if x]
+        kana_forms = [x for x in kn.split('|') if x]
+        if not kana_forms:
+            continue
+        r = kana_forms[0]
+        q = r if (ko or not kanji_forms) else kanji_forms[0]
+        if any((norm_word(f).lstrip('〜'), hira(rr).lstrip('〜')) in have for f in kanji_forms + kana_forms for rr in kana_forms):
+            continue
+        if a.limit and n_common >= a.limit:
+            break
+        fid = file_id('v', q, r)
+        index.append((q, hira(r), 'v', 'common', fid))
+        jobs.append(('word', 'common', fid, (q, r)))
+        have.add((norm_word(q).lstrip('〜'), hira(r).lstrip('〜')))
+        n_common += 1
+    print(f'common words to synthesise: {n_common}', flush=True)
+
     # every other recording, for the dictionary
     for (w, r), lst in recs.items():
         for kind, path in lst:
@@ -340,6 +375,25 @@ def main():
     else:
         outdir = os.path.join(work, 'files')
     os.makedirs(outdir, exist_ok=True)
+    if a.prev and os.path.isdir(a.prev) and not a.merge:
+        # a clip's id is a hash of what it was made from, so a published clip with the same id is the same clip
+        need = {j[2] for j in jobs}
+        reused = 0
+        for fn in sorted(os.listdir(a.prev)):
+            if not fn.endswith('.zip') or (fn[0] == 's' and fn[1:2].isdigit()):
+                continue
+            try:
+                with zipfile.ZipFile(os.path.join(a.prev, fn)) as z:
+                    for name in z.namelist():
+                        fid = os.path.basename(name)[:-4]
+                        dst = os.path.join(outdir, fid + '.ogg')
+                        if name.endswith('.ogg') and fid in need and not os.path.exists(dst):
+                            with z.open(name) as src, open(dst, 'wb') as out:
+                                shutil.copyfileobj(src, out)
+                            reused += 1
+            except (zipfile.BadZipFile, OSError) as e:
+                print('  cannot reuse', fn, e, flush=True)
+        print(f'reused {reused} of {len(need)} clips from the published packs', flush=True)
     failed = set()
     how = {'text': 0, 'kana': 0}
     voice_name = vv.name if vv else None
@@ -404,9 +458,9 @@ def main():
 
     # ---- packs
     index = [row for row in index if row[4] not in failed and os.path.exists(os.path.join(outdir, row[4] + '.ogg'))]
-    names = dict(packs + [('kanji', '漢字の読み'), ('extra', 'その他の言葉（辞書）')])
+    names = dict(packs + [('kanji', '漢字の読み'), ('extra', 'その他の言葉（辞書）'), ('common', 'よく使う言葉（辞書）')])
     manifest = {'version': int(time.time()), 'voice': f'VOICEVOX:{voice_name}' if voice_name else None, 'packs': []}
-    for pid in [p for p, _ in packs] + ['kanji', 'extra']:
+    for pid in [p for p, _ in packs] + ['kanji', 'extra', 'common']:
         fids = sorted({row[4] for row in index if row[3] == pid})
         if not fids:
             continue

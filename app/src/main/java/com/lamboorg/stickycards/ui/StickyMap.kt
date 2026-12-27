@@ -301,7 +301,10 @@ fun StickyMap(s: AppState, d: Deck, items: List<BrowseItem>) {
                             numPaint.color = onLevel(item.level).toArgb()
                             nc.drawText("${item.index + 1}", x + tw - bh * (if (item.flagged) 1.5f else 0.35f), y + bh * 0.74f, numPaint)
                         }
-                        if (tw > 13f) {
+                        if (tw > 13f && item.card.kind == CardKind.SENTENCE) {
+                            // a sentence: wrapped over as many lines as makes it biggest, inside the sticky
+                            drawWrapped(nc, item.card.q, x, y + bh, tw, th - bh, charPaint)
+                        } else if (tw > 13f) {
                             val q = item.card.q
                             val hasReading = tw > 64f && opts.content != 3
                             val area = th - bh - (if (hasReading) th * 0.18f else 0f)
@@ -328,5 +331,30 @@ fun StickyMap(s: AppState, d: Deck, items: List<BrowseItem>) {
                 CardMenu(s, d, items[menuFor].card, expanded = true, onDismiss = { menuFor = -1 })
             }
         }
+    }
+}
+
+/** Draws text centred in the box (left, top, w, h), split into 1..6 equal lines, as large as it fits. */
+private fun drawWrapped(nc: android.graphics.Canvas, text: String, left: Float, top: Float, w: Float, h: Float, paint: android.graphics.Paint) {
+    val t = text.trim()
+    if (t.isEmpty() || w <= 0f || h <= 0f) return
+    var size = 0f
+    var lines = 1
+    for (n in 1..6) {
+        val per = (t.length + n - 1) / n
+        val fs = min(h * 0.86f / (n * 1.18f), w * 0.9f / per)
+        if (fs > size) {
+            size = fs
+            lines = n
+        }
+    }
+    paint.textSize = size
+    val per = (t.length + lines - 1) / lines
+    val lh = size * 1.18f
+    val first = top + (h - lh * lines) / 2 + size * 0.9f
+    for (i in 0 until lines) {
+        val a = min(i * per, t.length)
+        val b = min(a + per, t.length)
+        if (a < b) nc.drawText(t, a, b, left + w / 2, first + i * lh, paint)
     }
 }

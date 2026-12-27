@@ -184,7 +184,8 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
 }
 
 private fun questionWidth(d: Deck, opts: com.lamboorg.stickycards.data.BrowseOpts): Dp {
-    val longest = d.cards.maxOfOrNull { it.q.length } ?: 1
+    // sentence stickies get their own wide layout, so they don't set the width
+    val longest = d.cards.filter { it.kind != CardKind.SENTENCE }.maxOfOrNull { it.q.length } ?: 1
     if (opts.autoWidth) return (longest * 26 + 20).coerceIn(60, 220).dp
     return if (longest <= 1) 60.dp else 120.dp
 }
@@ -239,6 +240,17 @@ private fun ListRow(item: BrowseItem, opts: com.lamboorg.stickycards.data.Browse
                     GlyphIcon(Glyph.FLAG, Color(0xFF1E2A44), Modifier.align(Alignment.TopEnd).padding(3.dp).size(14.dp))
                 }
             }
+            if (c.kind == CardKind.SENTENCE) {
+                // a sentence: two lines of it, its translation next to it
+                Box(Modifier.weight(1.35f).fillMaxHeight().background(pal.boxBg).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
+                    Text(c.q, color = pal.text, fontSize = 16.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Box(Modifier.weight(1f).fillMaxHeight().padding(start = 10.dp, end = 6.dp), contentAlignment = Alignment.CenterStart) {
+                    if (opts.content == 0 || opts.content == 1) {
+                        Text(c.meaning, color = pal.text, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            } else {
             Box(Modifier.width(qWidth).fillMaxHeight().background(pal.boxBg), contentAlignment = Alignment.Center) {
                 Text(
                     c.q, color = pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -265,6 +277,7 @@ private fun ListRow(item: BrowseItem, opts: com.lamboorg.stickycards.data.Browse
                 if (opts.content == 0 || opts.content == 1) {
                     Text(c.meaning, color = pal.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))

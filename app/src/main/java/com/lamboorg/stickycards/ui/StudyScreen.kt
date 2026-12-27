@@ -443,6 +443,8 @@ fun Wheel(items: List<String>, selected: Int, modifier: Modifier = Modifier, onS
  * 書く on a word falls back to 見る (you can't hand-write a whole word here).
  */
 private fun effectiveStyle(style: Int, card: Card): Int = when {
+    // a sentence: 見る / 英語 / 音声 (読み and 2タップ only when it has a reading)
+    card.kind == CardKind.SENTENCE && (style < 0 || style == 1 || ((style == 3 || style == 4) && card.reading.isEmpty())) -> 0
     style < 0 -> if (card.kind == CardKind.WORD) 0 else 1
     style == 1 && card.kind == CardKind.WORD -> 0
     style == 3 && card.kind == CardKind.KANA -> 0
@@ -513,7 +515,7 @@ fun SessionScreen(s: AppState, sess: StudySession) {
     LaunchedEffect(c, step) {
         if (c == null) return@LaunchedEffect
         val revealNow = step == 2 || (style == 5 && step == 0)
-        if (revealNow && st.autoAudio > 0 && (c.kind == CardKind.WORD || style == 5)) s.speakCard(c, st.autoAudio)
+        if (revealNow && st.autoAudio > 0 && (c.kind == CardKind.WORD || c.kind == CardKind.SENTENCE || style == 5)) s.speakCard(c, st.autoAudio)
     }
 
     Column(Modifier.fillMaxSize().background(ChartBg)) {
@@ -702,6 +704,7 @@ private fun Reveal(s: AppState, c: Card, strokes: List<List<com.lamboorg.stickyc
                 Text(c.reading, color = KunRed, fontSize = 28.sp)
             }
             CardKind.WORD -> WordBody(s, c.q, c.reading, null, c)
+            CardKind.SENTENCE -> SentenceCardBody(s, c.q, c.meaning)
         }
     }
 }
@@ -818,6 +821,8 @@ private fun CardFace(s: AppState, c: Card, style: Int, step: Int, onTap: () -> U
             Text(
                 c.q, color = SheetText, textAlign = TextAlign.Center,
                 fontSize = when {
+                    // a sentence wraps over a few lines and stays on the sticky
+                    c.kind == CardKind.SENTENCE -> if (c.q.length <= 20) 32.sp else if (c.q.length <= 40) 28.sp else 24.sp
                     c.q.length <= 1 -> 120.sp
                     c.q.length <= 3 -> 72.sp
                     c.q.length <= 6 -> 48.sp
