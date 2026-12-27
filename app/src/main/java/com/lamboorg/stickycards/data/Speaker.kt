@@ -48,4 +48,13 @@ class Speaker(private val ctx: Context) : TextToSpeech.OnInitListener {
     }
 
     val unavailable: Boolean get() = failed
+
+    fun stop() {
+        pending = null
+        try {
+            tts?.stop()
+        } catch (e: Exception) {
+            // not ready
+        }
+    }
 }

@@ -66,7 +66,7 @@ fun AppRoot(s: AppState) {
             s.article?.let { a -> Overlay(bg = SheetBg) { ArticleScreen(s, a) } }
             if (s.details.isNotEmpty()) {
                 val top = s.details.last()
-                Overlay(bg = DetailBg) { DetailScreen(s, top, s.details.size) }
+                Overlay(bg = DetailBg, padNav = false) { DetailScreen(s, top, s.details.size) }
             }
             if (s.library) Overlay { LibraryScreen(s) }
             if (s.addDialog) AddStickyDialog(s)
@@ -91,7 +91,7 @@ fun AppRoot(s: AppState) {
 }
 
 @Composable
-private fun Overlay(bg: Color? = null, content: @Composable BoxScope.() -> Unit) {
+private fun Overlay(bg: Color? = null, padNav: Boolean = true, content: @Composable BoxScope.() -> Unit) {
     val pal = LocalPal.current
     Box(
         Modifier
@@ -99,7 +99,7 @@ private fun Overlay(bg: Color? = null, content: @Composable BoxScope.() -> Unit)
             .background(bg ?: pal.bg)
             // swallow touches so the screen below doesn't get them
             .clickable(enabled = true, onClick = {}, indication = null, interactionSource = null)
-            .navigationBarsPadding()
+            .let { if (padNav) it.navigationBarsPadding() else it }
             .imePadding(),
         content = content,
     )

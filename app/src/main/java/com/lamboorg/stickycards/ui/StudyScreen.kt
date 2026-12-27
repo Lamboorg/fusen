@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -468,6 +469,7 @@ fun SessionScreen(s: AppState, sess: StudySession) {
 
     fun answer(a: Answer) {
         if (card == null) return
+        s.stopAudio()
         sess.answer(a, System.currentTimeMillis())
         s.changed()
         card = sess.next(System.currentTimeMillis())
@@ -488,6 +490,7 @@ fun SessionScreen(s: AppState, sess: StudySession) {
         }
     }
 
+    DisposableEffect(sess) { onDispose { s.stopAudio() } }
     BackHandler {
         if (summary) {
             summary = false

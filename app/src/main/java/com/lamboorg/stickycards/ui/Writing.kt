@@ -125,14 +125,21 @@ enum class PadMode {
 }
 
 /**
- * Side by side after writing, like the original: the correct strokes animated on the left,
- * what you wrote on the right. Tap the left one to play it again.
+ * Side by side after writing, like the original: the correct strokes on the left, what you wrote on the right,
+ * drawn together stroke by stroke (stroke 1 on both sides, then stroke 2, ...) so you can see where yours went
+ * differently. Tap either side to play it again.
  */
 @Composable
 fun WritingCompare(strokes: List<List<Pt>>, ink: List<List<Pt>>, modifier: Modifier = Modifier) {
-    var replay by remember(strokes) { mutableIntStateOf(0) }
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+    var replay by remember(strokes, ink) { mutableIntStateOf(0) }
+    val n = maxOf(strokes.size, ink.size)
+    val prog = remember(strokes, ink, replay) { Animatable(0f) }
+    LaunchedEffect(strokes, ink, replay) {
+        prog.animateTo(n.toFloat(), tween(durationMillis = n * 420, easing = LinearEasing))
+    }
+    @Composable
+    fun Side(list: List<List<Pt>>, color: Color, label: String, mod: Modifier) {
+        Column(mod, horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -141,27 +148,24 @@ fun WritingCompare(strokes: List<List<Pt>>, ink: List<List<Pt>>, modifier: Modif
                     .border(1.dp, Color(0xFF5A5A5A))
                     .clickable { replay++ },
             ) {
-                Canvas(Modifier.fillMaxSize()) { drawGrid() }
-                StrokeGlyph(strokes, Color(0xFF4A9BFF), Modifier.fillMaxSize(), animate = true, replay = replay, widthFactor = 7.5f)
-            }
-            Text("見本", color = SheetSub, fontSize = 13.sp)
-        }
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .background(Color(0xFF1E1E1E))
-                    .border(1.dp, Color(0xFF5A5A5A)),
-            ) {
                 Canvas(Modifier.fillMaxSize()) {
                     drawGrid()
                     val sc = size.width / 109f
-                    ink.forEach { drawStroke(it, Color(0xFFF2F2F2), sc, 7.5f * sc) }
+                    val now = prog.value.toInt()
+                    for (k in list.indices) {
+                        val frac = (prog.value - k).coerceIn(0f, 1f)
+                        // the stroke being drawn right now is highlighted on both sides
+                        val c = if (k == now && prog.value < n) KunRed else color
+                        drawStroke(list[k], c, sc, 7.5f * sc, frac)
+                    }
                 }
             }
-            Text("あなた", color = SheetSub, fontSize = 13.sp)
+            Text(label, color = SheetSub, fontSize = 13.sp)
         }
+    }
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Side(strokes, Color(0xFF4A9BFF), "見本", Modifier.weight(1f))
+        Side(ink, Color(0xFFF2F2F2), "あなた", Modifier.weight(1f))
     }
 }
 

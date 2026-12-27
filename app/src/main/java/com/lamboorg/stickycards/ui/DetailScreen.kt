@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,6 +39,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -71,6 +77,11 @@ fun DetailScreen(s: AppState, top: Detail, depth: Int) {
     val prev = if (depth >= 2) titleOf(s.details[depth - 2]) else ""
     key(top) {
         val pager = if (top is Detail.Cards) rememberPagerState(initialPage = top.start) { top.cards.size } else null
+        // going back, to another page or to another card stops the reading
+        DisposableEffect(Unit) { onDispose { s.stopAudio() } }
+        if (pager != null) {
+            LaunchedEffect(pager.currentPage) { s.stopAudio() }
+        }
         // a sentence's words, for its word list and for 保存
         val tokens by produceState<List<Token>?>(null, top) {
             value = if (top is Detail.Sentence) {
@@ -91,12 +102,14 @@ fun DetailScreen(s: AppState, top: Detail, depth: Int) {
         val pick = picker
         if (pick != null) {
             // where to save: a page with the decks, not a pop-up
+            Box(Modifier.navigationBarsPadding()) {
             DeckListPage(
                 s, "保存先", titleOf(top, pager?.currentPage ?: -1).ifEmpty { "戻る" }, "どのデックに保存する？", exclude = null,
                 onBack = { picker = null },
             ) { id ->
                 if (pick.size == 1) s.saveCardTo(id, pick[0]) else s.saveCardsTo(id, pick)
                 picker = null
+            }
             }
         } else Column(Modifier.fillMaxSize().background(DetailBg)) {
             Row(
@@ -133,12 +146,16 @@ fun DetailScreen(s: AppState, top: Detail, depth: Int) {
             }
             when (top) {
                 is Detail.Cards -> {
-                    HorizontalPager(state = pager!!, modifier = Modifier.fillMaxWidth().weight(1f)) { page ->
-                        CardDetail(s, top.cards[page])
-                    }
+                    // the card runs down to the bottom; the five stickies float over its lower edge
                     val d = s.deck
-                    val card = top.cards[pager.currentPage]
-                    if (d != null && d.cards.any { it.key == card.key }) LevelBar(s, card)
+                    val card = top.cards[pager!!.currentPage]
+                    val bar = d != null && d.cards.any { it.key == card.key }
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+                            CardDetail(s, top.cards[page])
+                        }
+                        if (bar) LevelBar(s, card, Modifier.align(Alignment.BottomCenter))
+                    }
                 }
                 is Detail.KanjiChar -> DetailSheet(-1, 0, "", Modifier.weight(1f)) { KanjiBody(s, top.c, null) }
                 is Detail.Word -> DetailSheet(-1, 0, "", Modifier.weight(1f)) { WordBody(s, top.entry.word, top.entry.reading, top.entry, null) }
@@ -205,31 +222,53 @@ val DetailBg = Color(0xFFD9D9D9)
 
 /** A sticky on the grey background: the band in its colour (number + punch hole), then the dark sheet. level -1 = not in the deck. */
 @Composable
-private fun DetailSheet(level: Int, number: Int, stats: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun DetailSheet(
+    level: Int,
+    number: Int,
+    stats: String,
+    modifier: Modifier = Modifier,
+    toBottom: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val color = if (level < 0) Color(0xFFA8A8A8) else levelColor(level)
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 10.dp)
-            .shadow(8.dp, RoundedCornerShape(3.dp))
-            .clip(RoundedCornerShape(3.dp))
+            .let { if (toBottom) it else it.navigationBarsPadding() }
+            .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = if (toBottom) 0.dp else 10.dp)
+            .shadow(8.dp, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp, bottomStart = if (toBottom) 0.dp else 3.dp, bottomEnd = if (toBottom) 0.dp else 3.dp))
+            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp, bottomStart = if (toBottom) 0.dp else 3.dp, bottomEnd = if (toBottom) 0.dp else 3.dp))
             .background(SheetBg),
     ) {
         StickyBand(color, if (level < 0) Color(0xFF333333) else onLevel(level), if (number > 0) "$number" else "", height = 48.dp, trailing = stats)
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) { content() }
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+            content()
+            // room to scroll the last lines up from under the floating stickies
+            if (toBottom) Spacer(Modifier.navigationBarsPadding().height(LEVEL_BAR_SPACE))
+        }
     }
 }
 
-/** The five stickies under the card: how many of each colour the deck has; this card's colour is raised. Tap to change it. */
+/** How much of the card's bottom the floating level stickies cover. */
+private val LEVEL_BAR_SPACE = 92.dp
+
+/**
+ * The five stickies floating over the bottom of the card: how many of each colour the deck has. This card's colour
+ * is bright and lifted; tap another to change it.
+ */
 @Composable
-private fun LevelBar(s: AppState, card: Card) {
+private fun LevelBar(s: AppState, card: Card, modifier: Modifier = Modifier) {
     val d = s.deck ?: return
     val rev = s.rev
     val counts = remember(rev, d) { d.counts() }
     val level = remember(rev, card) { d.level(card) }
     Row(
-        Modifier.fillMaxWidth().background(Color(0xFFBDBDBD)).padding(horizontal = 10.dp).padding(top = 6.dp, bottom = 8.dp).height(62.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000), Color(0xCC000000))))
+            .navigationBarsPadding()
+            .padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         for (lv in 0..4) {
@@ -238,7 +277,9 @@ private fun LevelBar(s: AppState, card: Card) {
                 lv,
                 Modifier
                     .weight(1f)
-                    .height(if (cur) 62.dp else 50.dp)
+                    .height(56.dp)
+                    .offset(y = if (cur) (-6).dp else 0.dp)
+                    .alpha(if (cur) 1f else 0.72f)
                     .described("色 ${LevelLabels[lv]}")
                     .clickable {
                         val st = d.state(card)
@@ -248,16 +289,16 @@ private fun LevelBar(s: AppState, card: Card) {
                         s.changed()
                     },
                 bandHeight = 12.dp,
-                dim = !cur,
             ) {
-                Text("${counts[lv]}", color = if (cur) Color(0xFF333333) else Color(0xFF4A4A4A), fontSize = if (cur) 22.sp else 18.sp, maxLines = 1)
+                Text(
+                    "${counts[lv]}", color = Color(0xFF333333), maxLines = 1,
+                    fontSize = if (cur) 22.sp else 19.sp, fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal,
+                )
             }
         }
     }
 }
 
-
-/** One sticky from the deck: its colour band and number on top, then the kanji / word / kana body. */
 @Composable
 private fun CardDetail(s: AppState, card: Card) {
     val d = s.deck
@@ -266,7 +307,7 @@ private fun CardDetail(s: AppState, card: Card) {
     val level = remember(rev, card) { if (number > 0) d?.level(card) ?: 0 else -1 }
     val st = d?.peek(card)
     val stats = if (st != null && st.seen) "○${st.right} ✕${st.wrong} ・ ${relativeTime(st.lastAsked)}" else ""
-    DetailSheet(level, number, stats, Modifier.fillMaxSize()) {
+    DetailSheet(level, number, stats, Modifier.fillMaxSize(), toBottom = number > 0) {
         when (card.kind) {
             CardKind.KANJI -> KanjiBody(s, card.q, card)
             CardKind.KANA -> KanaBody(s, card)

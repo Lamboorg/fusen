@@ -75,7 +75,7 @@ class AppState(val app: StickyApp, private val scope: CoroutineScope) {
 
     /** A dark screen is on top, so the status bar icons must be light. */
     val darkTop: Boolean get() = session != null || details.isNotEmpty() || article != null
-    val darkBottom: Boolean get() = session != null || article != null
+    val darkBottom: Boolean get() = session != null || article != null || details.lastOrNull() is Detail.Cards
 
     fun start() {
         app.flush = { flushSync() }
@@ -186,6 +186,12 @@ class AppState(val app: StickyApp, private val scope: CoroutineScope) {
         clips.firstOrNull()?.let { offerPack(it) }
         // TTS gets the kana, never the kanji, so it can't pick a wrong reading
         tts(reading.ifEmpty { e?.reading ?: word }, times)
+    }
+
+    /** Stops whatever is being read (leaving a card shouldn't leave it talking). */
+    fun stopAudio() {
+        app.voice.stop()
+        app.speaker.stop()
     }
 
     /** An example sentence: its VOICEVOX clip (downloaded on first play, a few KB), else the phone's TTS. */
