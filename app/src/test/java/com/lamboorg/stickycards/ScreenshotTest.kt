@@ -126,14 +126,17 @@ class ScreenshotTest {
             tap("開始")
             waitFor("ヒント")
             shot("03_session_write")
-            repeat(3) {
+            // draw until the comparison shows (a one-stroke kanji finishes after the first stroke)
+            var n = 0
+            while (rule.onAllNodesWithText("あなた").fetchSemanticsNodes().isEmpty() && n < 12) {
                 rule.onNodeWithTag("writingPad", useUnmergedTree = true).performTouchInput {
-                    swipe(Offset(width * 0.25f, height * (0.25f + it * 0.2f)), Offset(width * 0.75f, height * (0.3f + it * 0.2f)), 150)
+                    swipe(Offset(width * 0.25f, height * (0.25f + (n % 3) * 0.2f)), Offset(width * 0.75f, height * (0.3f + (n % 3) * 0.2f)), 150)
                 }
                 settle(200)
+                n++
+                if (n == 2) shot("04_session_writing")
             }
-            shot("04_session_writing")
-            tap("答え")
+            if (rule.onAllNodesWithText("あなた").fetchSemanticsNodes().isEmpty()) tap("答え")
             shot("05_session_compare")
             tap("わかる")
             back()
@@ -194,6 +197,8 @@ class ScreenshotTest {
                 for ((ja, en) in sentences) {
                     app.store.addTo(com.lamboorg.stickycards.data.DeckStore.SAVED, com.lamboorg.stickycards.data.Card(com.lamboorg.stickycards.data.CardKind.SENTENCE, ja, "", en))
                 }
+                // whatever an earlier step left open
+                app.ui!!.endSession()
                 app.ui!!.details.clear()
                 app.ui!!.openDeck(com.lamboorg.stickycards.data.DeckStore.SAVED)
             }
