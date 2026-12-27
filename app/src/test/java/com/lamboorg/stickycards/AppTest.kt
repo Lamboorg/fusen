@@ -56,6 +56,8 @@ class DataTest {
         assertTrue(toks.any { it.text == "私" && it.known })
         assertTrue(toks.joinToString { it.text }, toks.any { it.text == "ダニエル" })
         assertTrue(toks.joinToString { it.text }, toks.any { it.text == "と" })
+        // 彼 is かれ (あれ is usually written in kana)
+        assertEquals("かれ", Translator.tokenize(db, "彼は、しばしば、無駄骨を折る。").first { it.text == "彼" }.entries.first().reading)
 
         for (b in app.store.catalog) {
             val d = app.store.load(b.id)

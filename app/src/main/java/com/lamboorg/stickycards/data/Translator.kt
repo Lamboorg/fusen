@@ -97,7 +97,10 @@ object Translator {
                 }
             }
             if (asWritten.isNotEmpty() || other.isNotEmpty()) {
-                val all = (asWritten.sortedBy { it.rank } + other.sortedBy { it.rank }).distinctBy { it.id }
+                // written with kanji: at the same rank, the word usually written that way first (彼 = かれ, not あれ)
+                val kanjiIn = (i until i + len).any { Kana.isKanji(text[it]) }
+                val order = compareBy<Entry>({ it.rank }, { if (kanjiIn && it.kanaOnly) 1 else 0 })
+                val all = (asWritten.sortedWith(order) + other.sortedWith(order)).distinctBy { it.id }
                 return Token(text.substring(i, i + len), i, all, base)
             }
         }

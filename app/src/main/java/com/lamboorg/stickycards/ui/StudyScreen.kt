@@ -818,16 +818,19 @@ private fun CardFace(s: AppState, c: Card, style: Int, step: Int, onTap: () -> U
             ) { GlyphIcon(Glyph.SPEAKER, Accent, Modifier.size(54.dp)) }
         }
         if (showQ) {
+            val sentence = c.kind == CardKind.SENTENCE
+            val qSize = when {
+                // a sentence wraps over a few lines and stays on the sticky
+                sentence -> if (c.q.length <= 20) 32f else if (c.q.length <= 40) 28f else 24f
+                c.q.length <= 1 -> 120f
+                c.q.length <= 3 -> 72f
+                c.q.length <= 6 -> 48f
+                else -> 32f
+            }
             Text(
-                c.q, color = SheetText, textAlign = TextAlign.Center,
-                fontSize = when {
-                    // a sentence wraps over a few lines and stays on the sticky
-                    c.kind == CardKind.SENTENCE -> if (c.q.length <= 20) 32.sp else if (c.q.length <= 40) 28.sp else 24.sp
-                    c.q.length <= 1 -> 120.sp
-                    c.q.length <= 3 -> 72.sp
-                    c.q.length <= 6 -> 48.sp
-                    else -> 32.sp
-                },
+                c.q, color = SheetText, textAlign = TextAlign.Center, fontSize = qSize.sp,
+                // wrapped lines need room (the default line height is for body text)
+                lineHeight = if (sentence) (qSize * 1.3f).sp else androidx.compose.ui.unit.TextUnit.Unspecified,
             )
         }
         if (showReading) {
@@ -836,7 +839,7 @@ private fun CardFace(s: AppState, c: Card, style: Int, step: Int, onTap: () -> U
         }
         if (showMeaning) {
             Spacer(Modifier.height(10.dp))
-            Text(c.meaning, color = SheetText, fontSize = 28.sp, textAlign = TextAlign.Center)
+            Text(c.meaning, color = SheetText, fontSize = 28.sp, lineHeight = 35.sp, textAlign = TextAlign.Center)
         }
     }
 }
@@ -844,9 +847,9 @@ private fun CardFace(s: AppState, c: Card, style: Int, step: Int, onTap: () -> U
 @Composable
 private fun ReadingsLine(c: Card, size: Int) {
     if (c.kind == CardKind.KANJI) {
-        if (c.on.isNotEmpty()) Text(c.on, color = OnBlue, fontSize = size.sp, textAlign = TextAlign.Center)
-        if (c.kun.isNotEmpty()) Text(fmtKun(c.kun), color = KunRed, fontSize = size.sp, textAlign = TextAlign.Center)
+        if (c.on.isNotEmpty()) Text(c.on, color = OnBlue, fontSize = size.sp, lineHeight = (size * 1.25f).sp, textAlign = TextAlign.Center)
+        if (c.kun.isNotEmpty()) Text(fmtKun(c.kun), color = KunRed, fontSize = size.sp, lineHeight = (size * 1.25f).sp, textAlign = TextAlign.Center)
     } else if (c.reading.isNotEmpty() && c.reading != c.q) {
-        Text(c.reading, color = KunRed, fontSize = size.sp, textAlign = TextAlign.Center)
+        Text(c.reading, color = KunRed, fontSize = size.sp, lineHeight = (size * 1.25f).sp, textAlign = TextAlign.Center)
     }
 }
