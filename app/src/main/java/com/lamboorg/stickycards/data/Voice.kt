@@ -37,12 +37,12 @@ class Voice(private val ctx: Context) {
             "https://raw.githubusercontent.com/Lamboorg/sticky-cards/audio/",
         )
 
-        /** Must match SENTENCE_VERSION in tools/audio/build_sentences.py. */
-        private const val SENTENCE_VERSION = "S2"
+        /** Must match ID_SALT in tools/audio/build_sentences.py (ids never change; see sentencesVersion). */
+        private const val ID_SALT = "S2"
 
         /** File id of an example sentence's clip. */
         fun sentenceId(ja: String): String {
-            val d = java.security.MessageDigest.getInstance("SHA-1").digest("$SENTENCE_VERSION\t$ja".toByteArray(Charsets.UTF_8))
+            val d = java.security.MessageDigest.getInstance("SHA-1").digest("$ID_SALT\t$ja".toByteArray(Charsets.UTF_8))
             return d.joinToString("") { "%02x".format(it) }.take(14)
         }
     }
@@ -97,6 +97,14 @@ class Voice(private val ctx: Context) {
 
     private fun parseManifest(text: String) {
         val o = JSONObject(text)
+        // the sentence clips were rebuilt (better readings): forget the ones fetched before
+        val sv = o.optJSONObject("sentences")?.optString("version").orEmpty()
+        val mark = File(sentenceCache, "version")
+        val had = if (mark.exists()) mark.readText() else ""
+        if (sv.isNotEmpty() && sv != had) {
+            sentenceCache.listFiles()?.forEach { if (it.name.endsWith(".ogg")) it.delete() }
+            mark.writeText(sv)
+        }
         voiceCredit = o.optString("voice").takeIf { it.isNotEmpty() && it != "null" }
         val a = o.optJSONArray("packs") ?: return
         packs = (0 until a.length()).map { i ->
