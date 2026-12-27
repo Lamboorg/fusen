@@ -84,6 +84,9 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "Fusen-$VERSION.apk"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "file=Fusen-$VERSION.apk" >> "$GITHUB_OUTPUT"
+          # the app plays slices of audio.bin straight from the APK, which only works when it's stored uncompressed
+          unzip -v "Fusen-$VERSION.apk" | grep -E 'assets/audio/(audio.bin|audio.idx|index.tsv)$'
+          unzip -v "Fusen-$VERSION.apk" | grep -E 'assets/audio/audio.bin$' | grep -q ' Stored '
 
       # releases carry the APK; artifacts (they count against storage) only for pull requests
       - uses: actions/upload-artifact@v4
